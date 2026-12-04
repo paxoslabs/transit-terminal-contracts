@@ -260,18 +260,18 @@ library TransitDeployLib {
         address turnstile = address(chainDeployment.turnstile);
         roles = new FunctionRole[](5);
         roles[0] = FunctionRole(turnstile, _sels(Turnstile.pause.selector), Roles.PAUSER);
-        bytes4[] memory unpauserSels = new bytes4[](3);
-        unpauserSels[0] = Turnstile.unpause.selector;
-        unpauserSels[1] = Turnstile.blockMessage.selector;
-        unpauserSels[2] = Turnstile.setAssetWhitelisted.selector;
-        roles[1] = FunctionRole(turnstile, unpauserSels, Roles.UNPAUSER);
+        bytes4[] memory fastAdminSels = new bytes4[](3);
+        fastAdminSels[0] = Turnstile.unpause.selector;
+        fastAdminSels[1] = Turnstile.blockMessage.selector;
+        fastAdminSels[2] = Turnstile.setAssetWhitelisted.selector;
+        roles[1] = FunctionRole(turnstile, fastAdminSels, Roles.FAST_ADMIN);
         roles[2] = FunctionRole(turnstile, _sels(Turnstile.facilitate.selector), Roles.SOLVER);
         roles[3] = FunctionRole(turnstile, _sels(Turnstile.handleReceivedMessage.selector), Roles.MESSAGING_ADAPTER);
         bytes4[] memory adapterSels = new bytes4[](3);
         adapterSels[0] = MessagingAdapter.setAllowMessagesFromChain.selector;
         adapterSels[1] = MessagingAdapter.setAllowMessagesToChain.selector;
         adapterSels[2] = MessagingAdapter.setPeerGasLimit.selector;
-        roles[4] = FunctionRole(address(chainDeployment.messagingAdapter), adapterSels, Roles.UNPAUSER);
+        roles[4] = FunctionRole(address(chainDeployment.messagingAdapter), adapterSels, Roles.FAST_ADMIN);
     }
 
     /// @notice Restricted functions mapped to a role other than ADMIN on the hub, on top of chainFunctionRoles.
@@ -286,7 +286,7 @@ library TransitDeployLib {
         roles[0] = FunctionRole(address(hubDeployment.addressFreezeList), freezeSels, Roles.FREEZE_MANAGER);
 
         roles[1] = FunctionRole(address(hubDeployment.depot), _sels(Depot.pause.selector), Roles.PAUSER);
-        roles[2] = FunctionRole(address(hubDeployment.depot), _sels(Depot.unpause.selector), Roles.UNPAUSER);
+        roles[2] = FunctionRole(address(hubDeployment.depot), _sels(Depot.unpause.selector), Roles.FAST_ADMIN);
 
         bytes4[] memory depotSels = new bytes4[](6);
         depotSels[0] = Depot.transferFrom.selector;
@@ -324,7 +324,7 @@ library TransitDeployLib {
     {
         grants = new RoleGrant[](4);
         grants[0] = RoleGrant(Roles.PAUSER, chainConfig.pauser, 0);
-        grants[1] = RoleGrant(Roles.UNPAUSER, chainConfig.adminMultisig, 0);
+        grants[1] = RoleGrant(Roles.FAST_ADMIN, chainConfig.adminMultisig, 0);
         grants[2] = RoleGrant(Roles.SOLVER, chainConfig.solver, 0);
         grants[3] = RoleGrant(Roles.MESSAGING_ADAPTER, address(chainDeployment.messagingAdapter), 0);
     }

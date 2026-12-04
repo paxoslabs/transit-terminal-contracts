@@ -219,7 +219,7 @@ abstract contract SharedSetup is Test {
         sels[0] = Turnstile.pause.selector;
         manager.setTargetFunctionRole(target, sels, Roles.PAUSER);
         sels[0] = Turnstile.unpause.selector;
-        manager.setTargetFunctionRole(target, sels, Roles.UNPAUSER);
+        manager.setTargetFunctionRole(target, sels, Roles.FAST_ADMIN);
     }
 
     function _setReceiveRole(AccessManager manager, address target) internal {
@@ -236,7 +236,7 @@ abstract contract SharedSetup is Test {
 
     function _grantPauseRoles(AccessManager manager) internal {
         manager.grantRole(Roles.PAUSER, PAUSER_ADDRESS, 0);
-        manager.grantRole(Roles.UNPAUSER, ADMIN_MULTISIG, 0);
+        manager.grantRole(Roles.FAST_ADMIN, ADMIN_MULTISIG, 0);
     }
 
     function _approveVault() internal {

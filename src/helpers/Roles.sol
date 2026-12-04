@@ -17,6 +17,6 @@ library Roles {
     uint64 internal constant CONDUCTOR = 4;
     uint64 internal constant TURNSTILE = 5;
     uint64 internal constant FREEZE_MANAGER = 6;
-    uint64 internal constant UNPAUSER = 7;
+    uint64 internal constant FAST_ADMIN = 7;
 
 }
