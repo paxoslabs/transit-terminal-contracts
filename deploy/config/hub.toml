@@ -1,0 +1,12 @@
+# Hub config, read by the hub deploy, every spoke deploy and FinalizeHub. Zero values are placeholders, and the deploy
+# reverts on them.
+
+# TODO: set the hub's chain ID.
+chain_id = 0
+
+# Predicate's freeze manager.
+freeze_manager = "0x363c256D368277BBFaf6EaF65beE123a7AdbA464"
+# TODO: set the surplus recipient (receives batch surplus and swap fees).
+surplus_recipient = "0x0000000000000000000000000000000000000000"
+# TODO: set the penalty recipient (receives forfeited delayed-settlement collateral).
+penalty_recipient = "0x0000000000000000000000000000000000000000"
