@@ -60,8 +60,8 @@ abstract contract SharedSetup is Test {
     mapping(address => uint64) chainIdOfAdapter;
 
     /// @dev Deploys the hub and both spokes as the deploy scripts do: the hub first, then each spoke peered to it and
-    /// handed off, then the hub peered to the spokes and handed off (FinalizeHub). Each chain runs under its own chainId
-    /// in this one EVM.
+    /// handed off, then the hub peered to the spokes and handed off (FinalizeHub). Each chain runs under its own
+    /// chainId in this one EVM.
     function setUp() public virtual {
         ccipSelector[HUB_CHAIN_ID] = 5_009_297_550_715_157_269;
         ccipSelector[ROBINHOOD_CHAIN_ID] = 6_180_753_054_346_818_345;
