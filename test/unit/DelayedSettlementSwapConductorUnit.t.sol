@@ -494,6 +494,34 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _settle(orders, _signatures(orders), _pairedFills(_pairedFill(100, 50)));
     }
 
+    function test_settle_EmitsFilledEventWithBuyAmountLessFee() public {
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory a = _collateralizedOrderA();
+        a.sellAmount = 110;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(a, _orderB());
+        _seed(ACCOUNT_A, ASSET_A, 110);
+        _seed(ACCOUNT_B, ASSET_B, 50);
+        IDelayedSettlementSwapConductor.PairedFill memory fill = _pairedFill(110, 50);
+        fill.fees = [uint256(10), uint256(0)];
+        vm.expectEmit(address(conductor));
+        emit ISwapConductor.Filled(conductor.hashOrder(orders[1]), ACCOUNT_B, 50, 100);
+        _settle(orders, _signatures(orders), _pairedFills(fill));
+    }
+
+    function test_settle_EmitsFeeAppliedEventForEachOrder() public {
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory a = _collateralizedOrderA();
+        a.sellAmount = 110;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(a, _orderB());
+        _seed(ACCOUNT_A, ASSET_A, 110);
+        _seed(ACCOUNT_B, ASSET_B, 50);
+        IDelayedSettlementSwapConductor.PairedFill memory fill = _pairedFill(110, 50);
+        fill.fees = [uint256(10), uint256(0)];
+        vm.expectEmit(address(conductor));
+        emit IDelayedSettlementSwapConductor.FeeApplied(conductor.hashOrder(orders[0]), ACCOUNT_A, 0);
+        vm.expectEmit(address(conductor));
+        emit IDelayedSettlementSwapConductor.FeeApplied(conductor.hashOrder(orders[1]), ACCOUNT_B, 10);
+        _settle(orders, _signatures(orders), _pairedFills(fill));
+    }
+
     function test_settle_ReleasesFundsToReceiversIfNeitherOrderIsCollateralized() public {
         IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(_orderA(), _orderB());
         _seed(ACCOUNT_A, ASSET_A, 100);

@@ -86,6 +86,13 @@ interface IDelayedSettlementSwapConductor is ISwapConductor {
     /// @param secondOrderHash Second order of the pair.
     event Escrowed(uint256 indexed escrowId, bytes32 indexed firstOrderHash, bytes32 indexed secondOrderHash);
 
+    /// @notice A fee was applied to an order in a settlement, denominated in its buy token. It is withheld from the
+    /// order's receiver when the escrow is released.
+    /// @param orderHash Order the fee applies to.
+    /// @param ownerAccountId Order owner.
+    /// @param fee Amount of buy token to withhold from the receiver at release.
+    event FeeApplied(bytes32 indexed orderHash, bytes28 indexed ownerAccountId, uint256 fee);
+
     /// @notice One side of an escrow was repaid.
     /// @param escrowId Escrow id.
     /// @param side Side repaid (0 or 1).

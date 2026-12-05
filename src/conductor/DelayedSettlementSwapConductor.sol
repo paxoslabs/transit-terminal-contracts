@@ -142,6 +142,7 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         // as they come in pairs
         uint256[] memory sellFilled = new uint256[](orders.length);
         uint256[] memory buyFilled = new uint256[](orders.length);
+        uint256[] memory feesApplied = new uint256[](orders.length);
         // Escrow ids are assigned sequentially per fill, so fill i gets firstEscrowId + i
         uint256 firstEscrowId = escrowCount + 1;
         for (uint256 i; i < fills.length; i++) {
@@ -149,15 +150,18 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
             // Populate the deltas in _escrowFill. These deltas applied in the Depot will preform the escrows
             _escrowFill(orders, fill, ownerAccountIds, orderHashes, i, deltas);
 
-            // Note the fills for order indexes to handle partial fill matches
+            // Note the fills for order indexes to handle partial fill matches. Each order's receiver gets the
+            // counterparty's amount less the counterparty's fee, so that fee applies to the order.
             sellFilled[fill.orderIndexes[0]] += fill.amounts[0];
-            buyFilled[fill.orderIndexes[0]] += fill.amounts[1];
+            buyFilled[fill.orderIndexes[0]] += fill.amounts[1] - fill.fees[1];
+            feesApplied[fill.orderIndexes[0]] += fill.fees[1];
             sellFilled[fill.orderIndexes[1]] += fill.amounts[1];
-            buyFilled[fill.orderIndexes[1]] += fill.amounts[0];
+            buyFilled[fill.orderIndexes[1]] += fill.amounts[0] - fill.fees[0];
+            feesApplied[fill.orderIndexes[1]] += fill.fees[0];
         }
 
         // Apply the fills to the filledAmount mapping
-        _fillOrders(orders, ownerAccountIds, orderHashes, sellFilled, buyFilled);
+        _fillOrders(orders, ownerAccountIds, orderHashes, sellFilled, buyFilled, feesApplied);
 
         IDepot(DEPOT).transferAmong(deltas);
 
@@ -351,7 +355,8 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         bytes28[] memory ownerAccountIds,
         bytes32[] memory orderHashes,
         uint256[] memory sellFilled,
-        uint256[] memory buyFilled
+        uint256[] memory buyFilled,
+        uint256[] memory feesApplied
     )
         internal
     {
@@ -361,6 +366,7 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
             bytes32 orderHash = orderHashes[i];
             if (!order.partiallyFillable && sellFilled[i] != order.sellAmount) revert NotPartiallyFillable(orderHash);
             _recordFill(orderHash, ownerAccountIds[i], order.sellAmount, sellFilled[i], buyFilled[i], settlementEpoch);
+            emit FeeApplied(orderHash, ownerAccountIds[i], feesApplied[i]);
         }
     }
 
