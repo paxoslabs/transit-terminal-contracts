@@ -696,6 +696,21 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _settleAt(epoch, orders, signatures, _pairedFills(fill));
     }
 
+    function test_settle_RevertIf_CollateralOfCollateralizedSideCoversWholeAmount() public {
+        uint256 epoch = depot.settlementEpoch();
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory a = _collateralizedOrderA();
+        a.sellAmount = 1;
+        a.buyAmount = 1;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory b = _orderB();
+        b.sellAmount = 1;
+        b.buyAmount = 1;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(a, b);
+        bytes32 orderHash = conductor.hashOrder(orders[0]);
+        bytes[] memory signatures = _signatures(orders);
+        vm.expectRevert(abi.encodeWithSelector(IDelayedSettlementSwapConductor.ZeroDebt.selector, orderHash));
+        _settleAt(epoch, orders, signatures, _pairedFills(_pairedFill(1, 1)));
+    }
+
     function test_settle_RevertIf_OrderIsNotFullyFilledAndNotPartiallyFillable() public {
         uint256 epoch = depot.settlementEpoch();
         IDelayedSettlementSwapConductor.DelayedSettlementOrder memory b = _orderB();

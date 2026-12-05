@@ -161,12 +161,11 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
 
         IDepot(DEPOT).transferAmong(deltas);
 
-        // A pair with no collateralized order owes nothing, so it is released now that its funds are escrowed. This
-        // can't happen in the fill loop above: the escrow deltas only land in the conductor account at transferAmong.
+        // A pair whose legs owe nothing is released now that its funds are escrowed. This can't happen in the fill
+        // loop above: the escrow deltas only land in the conductor account at transferAmong.
         for (uint256 i; i < fills.length; i++) {
-            if (!orders[fills[i].orderIndexes[0]].collateralized && !orders[fills[i].orderIndexes[1]].collateralized) {
-                _release(firstEscrowId + i);
-            }
+            uint256 escrowId = firstEscrowId + i;
+            if (escrowLegs[escrowId][0].debt == 0 && escrowLegs[escrowId][1].debt == 0) _release(escrowId);
         }
 
         IDepot(DEPOT).advanceEpoch();
@@ -264,13 +263,16 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
 
         // If the order is a DS order then the collateral required is equal to the amount / FILL_RATIO (rounded up)
         uint256 collateral = order.collateralized ? FixedPointMathLib.divUp(amount, FILL_RATIO) : 0;
+        uint256 debt = order.collateralized ? amount - collateral : 0;
+        // A collateralized leg must owe something, or it could neither be repaid nor released
+        if (order.collateralized && debt == 0) revert ZeroDebt(orderHashes[orderIndex]);
         // Publish the Leg onchain to track the escrow
         escrowLegs[escrowId][side] = Leg({
             accountId: ownerAccountIds[orderIndex],
             receiverAccountId: TransitAddressLib.formatTransitAddress(order.receiverChainId, order.receiver),
             assetId: sellTokenId,
             amount: amount,
-            debt: order.collateralized ? amount - collateral : 0,
+            debt: debt,
             collateral: collateral,
             fee: fill.fees[side]
         });

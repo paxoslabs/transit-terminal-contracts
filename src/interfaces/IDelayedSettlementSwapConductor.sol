@@ -116,6 +116,11 @@ interface IDelayedSettlementSwapConductor is ISwapConductor {
     /// @notice The leg has nothing left to repay.
     error NothingOwed();
 
+    /// @notice A collateralized fill's debt is zero due to rounding error: amount / FILL_RATIO rounds up to the whole
+    /// amount (a fill of 1).
+    /// @param orderHash Hash of the collateralized order.
+    error ZeroDebt(bytes32 orderHash);
+
     /// @notice Collateral divisor: a delayed side posts amount / FILL_RATIO.
     /// @return Fill ratio.
     function FILL_RATIO() external view returns (uint256);
