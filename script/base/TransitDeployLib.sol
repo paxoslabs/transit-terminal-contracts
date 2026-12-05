@@ -199,8 +199,7 @@ library TransitDeployLib {
         require(adminMultisig.code.length != 0, "handoff: adminMultisig has no code");
     }
 
-    /// @dev Deploys, wires and sets access for the contracts every chain has. Wiring runs before the function roles are
-    /// set: setAssetWhitelisted moves off ADMIN.
+    /// @dev Deploys, wires and sets access for the contracts every chain has.
     function _deployChain(
         ChainConfig memory chainConfig,
         uint64 hubChainId,
@@ -260,10 +259,9 @@ library TransitDeployLib {
         address turnstile = address(chainDeployment.turnstile);
         roles = new FunctionRole[](5);
         roles[0] = FunctionRole(turnstile, _sels(Turnstile.pause.selector), Roles.PAUSER);
-        bytes4[] memory fastAdminSels = new bytes4[](3);
+        bytes4[] memory fastAdminSels = new bytes4[](2);
         fastAdminSels[0] = Turnstile.unpause.selector;
         fastAdminSels[1] = Turnstile.blockMessage.selector;
-        fastAdminSels[2] = Turnstile.setAssetWhitelisted.selector;
         roles[1] = FunctionRole(turnstile, fastAdminSels, Roles.FAST_ADMIN);
         roles[2] = FunctionRole(turnstile, _sels(Turnstile.facilitate.selector), Roles.SOLVER);
         roles[3] = FunctionRole(turnstile, _sels(Turnstile.handleReceivedMessage.selector), Roles.MESSAGING_ADAPTER);
