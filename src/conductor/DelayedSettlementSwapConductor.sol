@@ -317,7 +317,7 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         if (freezeList.isFrozen(legs[0].accountId) || freezeList.isFrozen(legs[1].accountId)) {
             _reclaimLeg(legs[0]);
             _reclaimLeg(legs[1]);
-            emit Reclaimed(escrowId);
+            emit Refunded(escrowId);
             return;
         }
 

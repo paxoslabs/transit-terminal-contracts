@@ -95,6 +95,10 @@ interface IDelayedSettlementSwapConductor is ISwapConductor {
     /// @param escrowId Escrow id.
     event Released(uint256 indexed escrowId);
 
+    /// @notice A fully paid escrow was unwound because a leg's owner was frozen, refunding both legs.
+    /// @param escrowId Escrow id.
+    event Refunded(uint256 indexed escrowId);
+
     /// @notice An expired escrow was unwound.
     /// @param escrowId Escrow id.
     event Reclaimed(uint256 indexed escrowId);
