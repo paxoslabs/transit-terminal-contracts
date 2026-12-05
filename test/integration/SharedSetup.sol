@@ -180,11 +180,17 @@ abstract contract SharedSetup is Test {
 
     function _deploySpoke(uint64 spokeChainId) internal {
         MockERC20 token = new MockERC20("Global Dollar", "USDG", 6);
+        spokeUsdg[spokeChainId] = token;
+        _deploySpokeTurnstile(spokeChainId, token);
+    }
+
+    /// @dev Deploys a spoke chain's Turnstile, with its own AccessManager and MessagingAdapter, over an existing token
+    /// and VAULT. The hub adapter's peer for the spoke is set separately.
+    function _deploySpokeTurnstile(uint64 spokeChainId, MockERC20 token) internal {
         AccessManager manager = new AccessManager(DEPLOYER);
         Turnstile spoke = new Turnstile(address(manager), VAULT);
         CCIPMessagingAdapter adapter =
             new CCIPMessagingAdapter(address(manager), address(spoke), HUB_CHAIN_ID, CCIP_ROUTER);
-        spokeUsdg[spokeChainId] = token;
         spokeAccessManager[spokeChainId] = manager;
         spokeTurnstile[spokeChainId] = spoke;
         spokeMessagingAdapter[spokeChainId] = adapter;
