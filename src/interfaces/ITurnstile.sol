@@ -32,7 +32,9 @@ interface ITurnstile is IMessagingReceiver {
     /// @param toAccountId AccountId of deposit recipient.
     /// @param facilitationFee Part of amount minted to feeReceiverAccountId instead of the recipient.
     /// @param feeReceiverAccountId AccountId receiving the facilitation fee; ignored if facilitationFee is 0.
-    /// @param salt User-set salt used to disambiguate hashes of otherwise identical messages.
+    /// @param salt Hash of the originating DepositAction, used to disambiguate hashes of otherwise identical messages.
+    /// Its EIP-712 domain binds it to the sending Turnstile, so a replacement Turnstile's messages are new to the
+    /// destination Turnstile.
     struct DepositMessage {
         address asset;
         uint256 amount;
@@ -48,7 +50,9 @@ interface ITurnstile is IMessagingReceiver {
     /// @param target Message's target address.
     /// @param data Message's calldata.
     /// @param deadline Action execution deadline.
-    /// @param salt User-set salt used to disambiguate hashes of otherwise identical messages.
+    /// @param salt Hash of the originating GenericAction, used to disambiguate hashes of otherwise identical messages.
+    /// Its EIP-712 domain binds it to the sending Turnstile, so a replacement Turnstile's messages are new to the
+    /// destination Turnstile.
     struct GenericMessage {
         address sender;
         address target;
@@ -63,8 +67,8 @@ interface ITurnstile is IMessagingReceiver {
     /// @param to Recipient of withdrawn asset.  Bare address rather than composite accountId because chainId is implied
     /// by the message's destination chain.
     /// @param salt Hash of the originating WithdrawalAction, used to disambiguate hashes of otherwise identical
-    /// messages.  A user-set salt could allow a griefing attack because WithdrawalMessage does not include any
-    /// ownership information.
+    /// messages. Its EIP-712 domain binds it to the sending Turnstile, so a replacement Turnstile's messages are new to
+    /// the destination Turnstile.
     struct WithdrawalMessage {
         address asset;
         uint256 amount;

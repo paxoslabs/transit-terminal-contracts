@@ -171,6 +171,36 @@ contract MessageFailures is SharedSetup {
         assertEq(_balance(HUB_CHAIN_ID, alice, SPOKE), AMOUNT, "not credited on redelivery");
     }
 
+    function test_handleReceivedMessage_CreditsRepeatDepositFromReplacementSpokeTurnstile() public {
+        MockERC20 token = spokeUsdg[SPOKE];
+        _deposit(alice, SPOKE, token, HUB_CHAIN_ID, AMOUNT);
+        _relayMessages();
+
+        _deploySpokeTurnstile(SPOKE, token);
+        _adminCall(
+            accessManager,
+            address(messagingAdapter),
+            abi.encodeCall(
+                messagingAdapter.setPeer,
+                (
+                    SPOKE,
+                    bytes32(uint256(uint160(address(spokeMessagingAdapter[SPOKE])))),
+                    SPOKE,
+                    1_000_000,
+                    0,
+                    true,
+                    true
+                )
+            )
+        );
+
+        _deposit(alice, SPOKE, token, HUB_CHAIN_ID, AMOUNT);
+        _relayMessages();
+
+        assertEq(token.balanceOf(VAULT), 2 * AMOUNT, "spoke vault does not hold both deposits");
+        assertEq(_balance(HUB_CHAIN_ID, alice, SPOKE), 2 * AMOUNT, "hub did not credit both deposits");
+    }
+
     function test_handleReceivedMessage_CreditsDepositAndFeeIfRecipientIsFrozen() public {
         uint256 fee = 1e6;
         MockERC20 token = spokeUsdg[SPOKE];
