@@ -211,11 +211,15 @@ interface ITurnstile is IMessagingReceiver {
     /// @param allowed Whether calldata is whitelisted.
     event GenericMessageWhitelistUpdated(address indexed target, bytes4[] selectors, bool allowed);
 
+    /// @notice A message has been added to the block list.
+    /// @param messageHash Hash of the blocked message.
+    event MessageBlocked(bytes32 indexed messageHash);
+
     /// @notice A message with an identical hash has already been processed.
     error MessageReplay();
 
-    /// @notice The message was blocked by blockMessage.
-    error MessageBlocked();
+    /// @notice The message is unable to be sent or delivered because it is on the block list.
+    error MessageIsBlocked();
 
     /// @notice The address has no code.
     error NoCode();
@@ -330,7 +334,7 @@ interface ITurnstile is IMessagingReceiver {
     /// @param allowed Whether the assets may be deposited.
     function setAssetWhitelisted(address[] calldata assets, bool allowed) external;
 
-    /// @notice Permanently block delivery of a message; its delivery reverts with MessageBlocked.
+    /// @notice Permanently block delivery of a message; its delivery reverts with MessageIsBlocked.
     /// @dev Sets messageHash to Blocked in messageStatus, so any action on this chain whose dependsOn is messageHash
     /// reverts with DependencyNotExecuted. Reverts with MessageReplay if the message is Executed.
     /// @param messageHash Hash of the message to block.

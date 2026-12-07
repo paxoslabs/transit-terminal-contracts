@@ -511,12 +511,20 @@ contract TurnstileUnitTest is Test {
         );
     }
 
+    function test_blockMessage_EmitsMessageBlockedEvent() public {
+        bytes32 messageHash = keccak256("blocked");
+        vm.expectEmit(address(turnstile));
+        emit ITurnstile.MessageBlocked(messageHash);
+        vm.prank(admin);
+        turnstile.blockMessage(messageHash);
+    }
+
     function test_blockMessage_BlocksDeliveryOfMessage() public {
         bytes memory body = _withdrawalMessageBody(30);
         bytes32 messageHash = turnstile.digestMessage(REMOTE_CHAIN, ITurnstile.ActionType.Withdrawal, body);
         vm.prank(admin);
         turnstile.blockMessage(messageHash);
-        vm.expectRevert(ITurnstile.MessageBlocked.selector);
+        vm.expectRevert(ITurnstile.MessageIsBlocked.selector);
         _receive(ITurnstile.ActionType.Withdrawal, body);
         assertEq(token.balanceOf(recipient), 0, "blocked withdrawal paid recipient");
         assertEq(token.balanceOf(vault), 1000, "blocked withdrawal debited vault");

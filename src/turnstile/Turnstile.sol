@@ -105,6 +105,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     function blockMessage(bytes32 messageHash) external restricted {
         if (messageStatus[messageHash] == MessageStatus.Executed) revert MessageReplay();
         messageStatus[messageHash] = MessageStatus.Blocked;
+        emit MessageBlocked(messageHash);
     }
 
     /// @inheritdoc ITurnstile
@@ -442,7 +443,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     {
         messageHash = digestMessage(sourceChainId, actionType, body);
 
-        if (messageStatus[messageHash] == MessageStatus.Blocked) revert MessageBlocked();
+        if (messageStatus[messageHash] == MessageStatus.Blocked) revert MessageIsBlocked();
         if (messageStatus[messageHash] == MessageStatus.Executed) revert MessageReplay();
         messageStatus[messageHash] = MessageStatus.Executed;
 
