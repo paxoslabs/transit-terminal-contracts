@@ -18,6 +18,7 @@ minimum_message_gas = 0
 pauser = "0x0000000000000000000000000000000000000000"
 # TODO: set the solver.
 solver = "0x0000000000000000000000000000000000000000"
-# TODO: confirm the launch asset set (USDG only in the integration tests).
-assets = ["0x0000000000000000000000000000000000000000"]
+assets = [
+    "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", # USDG
+]
 
