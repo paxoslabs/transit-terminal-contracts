@@ -1,0 +1,24 @@
+# Chain config: Robinhood Chain (chain 4663), a spoke. The hub is described in deploy/config/hub.toml. Zero addresses
+# are placeholders, and the deploy reverts on them.
+
+# TODO: set the admin multisig, which receives ADMIN with admin_delay.
+admin_multisig = "0x0000000000000000000000000000000000000000"
+admin_delay = 172800 # 48h
+# TODO: set the vault that holds deposited assets and approves the Turnstile.
+vault = "0x0000000000000000000000000000000000000000"
+ccip_router = "0x06fC836cf9839B1cd891C440A0a45242DA6Ae1c9"
+# CCIP chain selector of this chain. String: CCIP selectors can exceed the TOML integer range.
+ccip_selector = "6180753054346818345"
+# Gas bounds for messages to this chain, set on each peer's entry for it.
+# CCIP maxPerMsgGasLimit of the Ethereum lane to Robinhood (FeeQuoter.getDestChainConfig on Ethereum) as of 2026-12-04.
+message_gas_limit = 8000000
+# No floor: senders choose the gas, and an under-gassed message is re-executed at the bridge with more gas.
+minimum_message_gas = 0
+# TODO: set the pauser.
+pauser = "0x0000000000000000000000000000000000000000"
+# TODO: set the solver.
+solver = "0x0000000000000000000000000000000000000000"
+assets = [
+    "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", # USDG
+]
+
