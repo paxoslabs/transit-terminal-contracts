@@ -142,6 +142,7 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         // as they come in pairs
         uint256[] memory sellFilled = new uint256[](orders.length);
         uint256[] memory buyFilled = new uint256[](orders.length);
+        uint256[] memory feesApplied = new uint256[](orders.length);
         // Escrow ids are assigned sequentially per fill, so fill i gets firstEscrowId + i
         uint256 firstEscrowId = escrowCount + 1;
         for (uint256 i; i < fills.length; i++) {
@@ -149,24 +150,26 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
             // Populate the deltas in _escrowFill. These deltas applied in the Depot will preform the escrows
             _escrowFill(orders, fill, ownerAccountIds, orderHashes, i, deltas);
 
-            // Note the fills for order indexes to handle partial fill matches
+            // Note the fills for order indexes to handle partial fill matches. Each order's receiver gets the
+            // counterparty's amount less the counterparty's fee, so that fee applies to the order.
             sellFilled[fill.orderIndexes[0]] += fill.amounts[0];
-            buyFilled[fill.orderIndexes[0]] += fill.amounts[1];
+            buyFilled[fill.orderIndexes[0]] += fill.amounts[1] - fill.fees[1];
+            feesApplied[fill.orderIndexes[0]] += fill.fees[1];
             sellFilled[fill.orderIndexes[1]] += fill.amounts[1];
-            buyFilled[fill.orderIndexes[1]] += fill.amounts[0];
+            buyFilled[fill.orderIndexes[1]] += fill.amounts[0] - fill.fees[0];
+            feesApplied[fill.orderIndexes[1]] += fill.fees[0];
         }
 
         // Apply the fills to the filledAmount mapping
-        _fillOrders(orders, ownerAccountIds, orderHashes, sellFilled, buyFilled);
+        _fillOrders(orders, ownerAccountIds, orderHashes, sellFilled, buyFilled, feesApplied);
 
         IDepot(DEPOT).transferAmong(deltas);
 
-        // A pair with no collateralized order owes nothing, so it is released now that its funds are escrowed. This
-        // can't happen in the fill loop above: the escrow deltas only land in the conductor account at transferAmong.
+        // A pair whose legs owe nothing is released now that its funds are escrowed. This can't happen in the fill
+        // loop above: the escrow deltas only land in the conductor account at transferAmong.
         for (uint256 i; i < fills.length; i++) {
-            if (!orders[fills[i].orderIndexes[0]].collateralized && !orders[fills[i].orderIndexes[1]].collateralized) {
-                _release(firstEscrowId + i);
-            }
+            uint256 escrowId = firstEscrowId + i;
+            if (escrowLegs[escrowId][0].debt == 0 && escrowLegs[escrowId][1].debt == 0) _release(escrowId);
         }
 
         IDepot(DEPOT).advanceEpoch();
@@ -264,13 +267,16 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
 
         // If the order is a DS order then the collateral required is equal to the amount / FILL_RATIO (rounded up)
         uint256 collateral = order.collateralized ? FixedPointMathLib.divUp(amount, FILL_RATIO) : 0;
+        uint256 debt = order.collateralized ? amount - collateral : 0;
+        // A collateralized leg must owe something, or it could neither be repaid nor released
+        if (order.collateralized && debt == 0) revert ZeroDebt(orderHashes[orderIndex]);
         // Publish the Leg onchain to track the escrow
         escrowLegs[escrowId][side] = Leg({
             accountId: ownerAccountIds[orderIndex],
             receiverAccountId: TransitAddressLib.formatTransitAddress(order.receiverChainId, order.receiver),
             assetId: sellTokenId,
             amount: amount,
-            debt: order.collateralized ? amount - collateral : 0,
+            debt: debt,
             collateral: collateral,
             fee: fill.fees[side]
         });
@@ -317,7 +323,7 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         if (freezeList.isFrozen(legs[0].accountId) || freezeList.isFrozen(legs[1].accountId)) {
             _reclaimLeg(legs[0]);
             _reclaimLeg(legs[1]);
-            emit Reclaimed(escrowId);
+            emit Refunded(escrowId);
             return;
         }
 
@@ -349,7 +355,8 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         bytes28[] memory ownerAccountIds,
         bytes32[] memory orderHashes,
         uint256[] memory sellFilled,
-        uint256[] memory buyFilled
+        uint256[] memory buyFilled,
+        uint256[] memory feesApplied
     )
         internal
     {
@@ -359,6 +366,7 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
             bytes32 orderHash = orderHashes[i];
             if (!order.partiallyFillable && sellFilled[i] != order.sellAmount) revert NotPartiallyFillable(orderHash);
             _recordFill(orderHash, ownerAccountIds[i], order.sellAmount, sellFilled[i], buyFilled[i], settlementEpoch);
+            emit FeeApplied(orderHash, ownerAccountIds[i], feesApplied[i]);
         }
     }
 

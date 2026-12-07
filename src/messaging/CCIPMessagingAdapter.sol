@@ -17,6 +17,11 @@ import { MessagingAdapter } from "src/messaging/MessagingAdapter.sol";
  */
 contract CCIPMessagingAdapter is MessagingAdapter, CCIPReceiver {
 
+    /// @notice FinalityCodec-encoded finality accepted on messages from every chain: all flags (high 16 bits) and any
+    /// block depth from 1 (low 16 bits). CCIP accepts full finality regardless.
+    bytes4 public constant ALLOWED_FINALITY = ~FinalityCodec.BLOCK_DEPTH_MASK | bytes4(uint32(1));
+
+    /// @notice FinalityCodec-encoded finality requested on messages sent to each chain.
     mapping(uint64 chainId => bytes4) public requestedFinality;
 
     constructor(
@@ -29,13 +34,14 @@ contract CCIPMessagingAdapter is MessagingAdapter, CCIPReceiver {
         CCIPReceiver(_router)
     { }
 
-    /// @dev Receivers accept only WAIT_FOR_FINALITY_FLAG (0x00000000) and WAIT_FOR_SAFE_FLAG (0x00010000). Any other
-    /// value reverts on delivery, and the message stays stuck at the bridge. WAIT_FOR_SAFE_FLAG sends revert unless the
-    /// lane allows `safe`.
+    /// @dev finality is one FinalityCodec mode: WAIT_FOR_FINALITY_FLAG (0x00000000), WAIT_FOR_SAFE_FLAG (0x00010000) or
+    /// a block depth (0x00000001..0x0000FFFF). Sends revert unless the lane allows the mode.
     function setRequestedFinality(uint64 chainId, bytes4 finality) external restricted {
         requestedFinality[chainId] = finality;
     }
 
+    /// @dev Returns ALLOWED_FINALITY, which accepts every finality mode. Each sender picks its finality with
+    /// setRequestedFinality, so finality is configured on the sending side only.
     function getCCVsAndFinalityConfig(
         uint64,
         bytes calldata
@@ -50,10 +56,7 @@ contract CCIPMessagingAdapter is MessagingAdapter, CCIPReceiver {
             bytes4 allowedFinalityConfig
         )
     {
-        // No CCIP lane allows `safe` at time of writing (2026-11), and sends request full finality. Accepting `safe`
-        // lets a peer's requestedFinality be set to `safe` once lanes allow it, without redeploying every receiving
-        // adapter.
-        return (new address[](0), new address[](0), 0, FinalityCodec.WAIT_FOR_SAFE_FLAG);
+        return (new address[](0), new address[](0), 0, ALLOWED_FINALITY);
     }
 
     function _quote(

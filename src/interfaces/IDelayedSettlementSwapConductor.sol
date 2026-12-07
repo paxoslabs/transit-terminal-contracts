@@ -86,6 +86,13 @@ interface IDelayedSettlementSwapConductor is ISwapConductor {
     /// @param secondOrderHash Second order of the pair.
     event Escrowed(uint256 indexed escrowId, bytes32 indexed firstOrderHash, bytes32 indexed secondOrderHash);
 
+    /// @notice A fee was applied to an order in a settlement, denominated in its buy token. It is withheld from the
+    /// order's receiver when the escrow is released.
+    /// @param orderHash Order the fee applies to.
+    /// @param ownerAccountId Order owner.
+    /// @param fee Amount of buy token to withhold from the receiver at release.
+    event FeeApplied(bytes32 indexed orderHash, bytes28 indexed ownerAccountId, uint256 fee);
+
     /// @notice One side of an escrow was repaid.
     /// @param escrowId Escrow id.
     /// @param side Side repaid (0 or 1).
@@ -94,6 +101,10 @@ interface IDelayedSettlementSwapConductor is ISwapConductor {
     /// @notice Both sides were paid and the escrow released to the receivers.
     /// @param escrowId Escrow id.
     event Released(uint256 indexed escrowId);
+
+    /// @notice A fully paid escrow was unwound because a leg's owner was frozen, refunding both legs.
+    /// @param escrowId Escrow id.
+    event Refunded(uint256 indexed escrowId);
 
     /// @notice An expired escrow was unwound.
     /// @param escrowId Escrow id.
@@ -111,6 +122,11 @@ interface IDelayedSettlementSwapConductor is ISwapConductor {
 
     /// @notice The leg has nothing left to repay.
     error NothingOwed();
+
+    /// @notice A collateralized fill's debt is zero due to rounding error: amount / FILL_RATIO rounds up to the whole
+    /// amount (a fill of 1).
+    /// @param orderHash Hash of the collateralized order.
+    error ZeroDebt(bytes32 orderHash);
 
     /// @notice Collateral divisor: a delayed side posts amount / FILL_RATIO.
     /// @return Fill ratio.

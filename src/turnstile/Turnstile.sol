@@ -105,6 +105,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     function blockMessage(bytes32 messageHash) external restricted {
         if (messageStatus[messageHash] == MessageStatus.Executed) revert MessageReplay();
         messageStatus[messageHash] = MessageStatus.Blocked;
+        emit MessageBlocked(messageHash);
     }
 
     /// @inheritdoc ITurnstile
@@ -214,7 +215,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                             feeReceiverAccountId: TransitAddressLib.formatTransitAddress(
                                 action.feeReceiverChainId, action.feeReceiver
                             ),
-                            salt: action.salt
+                            salt: hashDepositAction(action)
                         })
                     )
                 );
@@ -245,7 +246,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                             target: action.target,
                             data: action.data,
                             deadline: action.deadline,
-                            salt: action.salt
+                            salt: hashGenericAction(action)
                         })
                     )
                 );
@@ -327,7 +328,8 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     {
         DepositAction memory action = abi.decode(actionData, (DepositAction));
         // For deposits, facilitation only determines who `from` is. It is not propagated in the message.
-        address from = facilitated ? ECDSA.recover(hashDepositAction(action), signature) : msg.sender;
+        bytes32 actionHash = hashDepositAction(action);
+        address from = facilitated ? ECDSA.recover(actionHash, signature) : msg.sender;
         if (action.ownerChainId != block.chainid || from != action.owner) revert NotOwner();
         _requireDependency(action.dependsOn);
         if (block.timestamp > action.deadline) revert Expired();
@@ -351,7 +353,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                 toAccountId: toAccountId,
                 facilitationFee: action.facilitationFee,
                 feeReceiverAccountId: feeReceiverAccountId,
-                salt: action.salt
+                salt: actionHash
             })
         );
         emit Deposit(action.asset, from, toAccountId, action.amount);
@@ -408,13 +410,14 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         returns (uint64 chainId, bytes memory body)
     {
         GenericAction memory action = abi.decode(actionData, (GenericAction));
-        address sender = facilitated ? ECDSA.recover(hashGenericAction(action), signature) : msg.sender;
+        bytes32 actionHash = hashGenericAction(action);
+        address sender = facilitated ? ECDSA.recover(actionHash, signature) : msg.sender;
         if (action.ownerChainId != block.chainid || sender != action.owner) revert NotOwner();
         _requireDependency(action.dependsOn);
         chainId = IMessagingAdapter(messagingAdapter).HUB_CHAIN_ID();
         body = abi.encode(
             GenericMessage({
-                sender: sender, target: action.target, data: action.data, deadline: action.deadline, salt: action.salt
+                sender: sender, target: action.target, data: action.data, deadline: action.deadline, salt: actionHash
             })
         );
     }
@@ -440,7 +443,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     {
         messageHash = digestMessage(sourceChainId, actionType, body);
 
-        if (messageStatus[messageHash] == MessageStatus.Blocked) revert MessageBlocked();
+        if (messageStatus[messageHash] == MessageStatus.Blocked) revert MessageIsBlocked();
         if (messageStatus[messageHash] == MessageStatus.Executed) revert MessageReplay();
         messageStatus[messageHash] = MessageStatus.Executed;
 

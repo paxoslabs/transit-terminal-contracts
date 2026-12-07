@@ -106,8 +106,13 @@ abstract contract SharedSetup is Test {
     }
 
     function _deploySpoke(uint64 spokeChainId) internal {
-        vm.chainId(spokeChainId);
         MockERC20 token = new MockERC20("Global Dollar", "USDG", 6);
+        spokeUsdg[spokeChainId] = token;
+        _deploySpokeTurnstile(spokeChainId, token);
+    }
+
+    function _deploySpokeTurnstile(uint64 spokeChainId, MockERC20 token) internal {
+        vm.chainId(spokeChainId);
         address[] memory assets = new address[](1);
         assets[0] = address(token);
         _setChainConfig(spokeChainId, assets);
@@ -119,7 +124,6 @@ abstract contract SharedSetup is Test {
         TransitDeployLib.handOffAdmin(chainDeployment, DEPLOYER);
         vm.stopPrank();
 
-        spokeUsdg[spokeChainId] = token;
         spokeAccessManager[spokeChainId] = chainDeployment.accessManager;
         spokeTurnstile[spokeChainId] = chainDeployment.turnstile;
         spokeMessagingAdapter[spokeChainId] = chainDeployment.messagingAdapter;
