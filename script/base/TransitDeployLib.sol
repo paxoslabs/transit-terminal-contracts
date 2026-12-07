@@ -54,12 +54,10 @@ library TransitDeployLib {
         address penaltyRecipient;
     }
 
-    /// @notice One chain's deployment, hub or spoke, as recorded in deploy/<chainId>.json. startBlock is the block the
-    /// deploy was simulated on, a lower bound for the deployment transactions (e.g. where a RoleGranted scan starts).
+    /// @notice One chain's deployment, hub or spoke, as recorded in deploy/<chainId>.json.
     struct ChainDeployment {
         uint64 chainId;
         uint64 hubChainId;
-        uint256 startBlock;
         address deployer;
         address adminMultisig;
         uint32 adminDelay;
@@ -210,7 +208,6 @@ library TransitDeployLib {
     {
         chainDeployment.chainId = uint64(block.chainid);
         chainDeployment.hubChainId = hubChainId;
-        chainDeployment.startBlock = block.number;
         chainDeployment.deployer = deployer;
         chainDeployment.adminMultisig = chainConfig.adminMultisig;
         chainDeployment.adminDelay = chainConfig.adminDelay;
@@ -465,7 +462,6 @@ library TransitDeployLib {
         string memory key = "chain";
         vm.serializeUint(key, "chainId", chainDeployment.chainId);
         vm.serializeUint(key, "hubChainId", chainDeployment.hubChainId);
-        vm.serializeUint(key, "startBlock", chainDeployment.startBlock);
         vm.serializeAddress(key, "deployer", chainDeployment.deployer);
         vm.serializeAddress(key, "adminMultisig", chainDeployment.adminMultisig);
         vm.serializeUint(key, "adminDelay", chainDeployment.adminDelay);
@@ -500,7 +496,6 @@ library TransitDeployLib {
         string memory json = vm.readFile(artifactPath(dir, chainId));
         chainDeployment.chainId = uint64(stdJson.readUint(json, ".chainId"));
         chainDeployment.hubChainId = uint64(stdJson.readUint(json, ".hubChainId"));
-        chainDeployment.startBlock = stdJson.readUint(json, ".startBlock");
         chainDeployment.deployer = stdJson.readAddress(json, ".deployer");
         chainDeployment.adminMultisig = stdJson.readAddress(json, ".adminMultisig");
         chainDeployment.adminDelay = uint32(stdJson.readUint(json, ".adminDelay"));
