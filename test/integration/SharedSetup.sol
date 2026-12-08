@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity 0.8.37;
+
+import { Test, Vm } from "forge-std/Test.sol";
+import { MockERC20 } from "lib/solady/test/utils/mocks/MockERC20.sol";
+import { AccessManager } from "@openzeppelin/contracts/access/manager/AccessManager.sol";
+import { AddressFreezeList } from "src/AddressFreezeList.sol";
+import { Depot } from "src/depot/Depot.sol";
+import { Turnstile } from "src/turnstile/Turnstile.sol";
+import { ITurnstile } from "src/interfaces/ITurnstile.sol";
+import { HubWarehouseConductor } from "src/conductor/HubWarehouseConductor.sol";
+import { UserConductor } from "src/conductor/UserConductor.sol";
+import { SpotSwapConductor } from "src/conductor/SpotSwapConductor.sol";
+import { DelayedSettlementSwapConductor } from "src/conductor/DelayedSettlementSwapConductor.sol";
+import { TransitAddressLib } from "src/helpers/TransitAddressLib.sol";
+import { CCIPMessagingAdapter } from "src/messaging/CCIPMessagingAdapter.sol";
+import { TransitDeployLib } from "script/base/TransitDeployLib.sol";
+import { IMessagingAdapter } from "src/interfaces/IMessagingAdapter.sol";
+import { IRouterClient } from "@chainlink/contracts-ccip/interfaces/IRouterClient.sol";
+import { Client } from "@chainlink/contracts-ccip/libraries/Client.sol";
+
+abstract contract SharedSetup is Test {
+
+    uint64 constant HUB_CHAIN_ID = 1;
+    uint64 constant ROBINHOOD_CHAIN_ID = 4663;
+    uint64 constant ARBITRUM_CHAIN_ID = 42_161;
+    uint32 constant ADMIN_DELAY = 48 hours;
+    uint64 constant MESSAGE_GAS = 500_000;
+    uint64 constant MESSAGE_GAS_LIMIT = 1_000_000;
+    bytes4 constant FINALITY = bytes4(uint32(15));
+    address constant PREDICATE_FREEZE_MANAGER = 0x363c256D368277BBFaf6EaF65beE123a7AdbA464;
+
+    address DEPLOYER = makeAddr("DEPLOYER");
+    address ADMIN_MULTISIG = makeAddr("ADMIN_MULTISIG");
+    address PAUSER_ADDRESS = makeAddr("PAUSER_ADDRESS");
+    address SOLVER_ADDRESS = makeAddr("SOLVER_ADDRESS");
+    address VAULT = makeAddr("VAULT");
+    address SURPLUS_RECIPIENT = makeAddr("SURPLUS_RECIPIENT");
+    address PENALTY_RECIPIENT = makeAddr("PENALTY_RECIPIENT");
+    address CCIP_ROUTER = makeAddr("CCIP_ROUTER");
+
+    AccessManager accessManager;
+    AddressFreezeList addressFreezeList;
+    Depot depot;
+    Turnstile turnstile;
+    CCIPMessagingAdapter messagingAdapter;
+    HubWarehouseConductor hubWarehouseConductor;
+    UserConductor userConductor;
+    SpotSwapConductor spotSwapConductor;
+    DelayedSettlementSwapConductor delayedSettlementSwapConductor;
+    MockERC20 usdc;
+    MockERC20 usdg;
+
+    TransitDeployLib.HubConfig hubConfig;
+    mapping(uint64 => TransitDeployLib.ChainConfig) chainConfig;
+    mapping(uint64 => uint64) ccipSelector;
+    mapping(uint64 => AccessManager) spokeAccessManager;
+    mapping(uint64 => Turnstile) spokeTurnstile;
+    mapping(uint64 => CCIPMessagingAdapter) spokeMessagingAdapter;
+    mapping(uint64 => MockERC20) spokeUsdg;
+    mapping(address => uint64) chainIdOfAdapter;
+
+    /// @dev Deploys the hub and both spokes as the deploy scripts do: the hub first, then each spoke peered to it and
+    /// handed off, then the hub peered to the spokes and handed off (FinalizeHub). Each chain runs under its own
+    /// chainId in this one EVM.
+    function setUp() public virtual {
+        ccipSelector[HUB_CHAIN_ID] = 5_009_297_550_715_157_269;
+        ccipSelector[ROBINHOOD_CHAIN_ID] = 6_180_753_054_346_818_345;
+        ccipSelector[ARBITRUM_CHAIN_ID] = 4_949_039_107_694_359_620;
+        hubConfig =
+            TransitDeployLib.HubConfig(HUB_CHAIN_ID, PREDICATE_FREEZE_MANAGER, SURPLUS_RECIPIENT, PENALTY_RECIPIENT);
+
+        _deployHub();
+        _deploySpoke(ROBINHOOD_CHAIN_ID);
+        _deploySpoke(ARBITRUM_CHAIN_ID);
+        _finalizeHub();
+
+        _approveVault();
+        _mockCcipRouter();
+        vm.recordLogs();
+    }
+
+    function _deployHub() internal {
+        vm.chainId(HUB_CHAIN_ID);
+        usdc = new MockERC20("USD Coin", "USDC", 6);
+        usdg = new MockERC20("Global Dollar", "USDG", 6);
+        address[] memory assets = new address[](2);
+        assets[0] = address(usdc);
+        assets[1] = address(usdg);
+        _setChainConfig(HUB_CHAIN_ID, assets);
+
+        vm.startPrank(DEPLOYER);
+        (TransitDeployLib.ChainDeployment memory chainDeployment, TransitDeployLib.HubDeployment memory hubDeployment) =
+            TransitDeployLib.deployHub(chainConfig[HUB_CHAIN_ID], hubConfig, DEPLOYER);
+        vm.stopPrank();
+
+        accessManager = chainDeployment.accessManager;
+        turnstile = chainDeployment.turnstile;
+        messagingAdapter = chainDeployment.messagingAdapter;
+        chainIdOfAdapter[address(messagingAdapter)] = HUB_CHAIN_ID;
+        addressFreezeList = hubDeployment.addressFreezeList;
+        depot = hubDeployment.depot;
+        hubWarehouseConductor = hubDeployment.hubWarehouseConductor;
+        userConductor = hubDeployment.userConductor;
+        spotSwapConductor = hubDeployment.spotSwapConductor;
+        delayedSettlementSwapConductor = hubDeployment.delayedSettlementSwapConductor;
+    }
+
+    function _deploySpoke(uint64 spokeChainId) internal {
+        MockERC20 token = new MockERC20("Global Dollar", "USDG", 6);
+        spokeUsdg[spokeChainId] = token;
+        _deploySpokeTurnstile(spokeChainId, token);
+    }
+
+    function _deploySpokeTurnstile(uint64 spokeChainId, MockERC20 token) internal {
+        vm.chainId(spokeChainId);
+        address[] memory assets = new address[](1);
+        assets[0] = address(token);
+        _setChainConfig(spokeChainId, assets);
+
+        vm.startPrank(DEPLOYER);
+        TransitDeployLib.ChainDeployment memory chainDeployment = TransitDeployLib.deploySpoke(
+            chainConfig[spokeChainId], hubConfig, chainConfig[HUB_CHAIN_ID], address(messagingAdapter), DEPLOYER
+        );
+        TransitDeployLib.handOffAdmin(chainDeployment, DEPLOYER);
+        vm.stopPrank();
+
+        spokeAccessManager[spokeChainId] = chainDeployment.accessManager;
+        spokeTurnstile[spokeChainId] = chainDeployment.turnstile;
+        spokeMessagingAdapter[spokeChainId] = chainDeployment.messagingAdapter;
+        chainIdOfAdapter[address(chainDeployment.messagingAdapter)] = spokeChainId;
+
+        vm.prank(VAULT);
+        token.approve(address(chainDeployment.turnstile), type(uint256).max);
+    }
+
+    function _finalizeHub() internal {
+        vm.chainId(HUB_CHAIN_ID);
+        vm.startPrank(DEPLOYER);
+        TransitDeployLib.setPeer(
+            messagingAdapter,
+            ROBINHOOD_CHAIN_ID,
+            chainConfig[ROBINHOOD_CHAIN_ID],
+            address(spokeMessagingAdapter[ROBINHOOD_CHAIN_ID])
+        );
+        TransitDeployLib.setPeer(
+            messagingAdapter,
+            ARBITRUM_CHAIN_ID,
+            chainConfig[ARBITRUM_CHAIN_ID],
+            address(spokeMessagingAdapter[ARBITRUM_CHAIN_ID])
+        );
+        messagingAdapter.setRequestedFinality(ROBINHOOD_CHAIN_ID, FINALITY);
+        messagingAdapter.setRequestedFinality(ARBITRUM_CHAIN_ID, FINALITY);
+        TransitDeployLib.ChainDeployment memory hubChainDeployment;
+        hubChainDeployment.accessManager = accessManager;
+        hubChainDeployment.adminMultisig = ADMIN_MULTISIG;
+        hubChainDeployment.adminDelay = ADMIN_DELAY;
+        TransitDeployLib.handOffAdmin(hubChainDeployment, DEPLOYER);
+        vm.stopPrank();
+    }
+
+    function _setChainConfig(uint64 chainId, address[] memory assets) internal {
+        chainConfig[chainId] = TransitDeployLib.ChainConfig(
+            ADMIN_MULTISIG,
+            ADMIN_DELAY,
+            VAULT,
+            CCIP_ROUTER,
+            ccipSelector[chainId],
+            MESSAGE_GAS_LIMIT,
+            0,
+            FINALITY,
+            PAUSER_ADDRESS,
+            SOLVER_ADDRESS,
+            assets
+        );
+    }
+
+    function _approveVault() internal {
+        vm.startPrank(VAULT);
+        usdc.approve(address(turnstile), type(uint256).max);
+        usdg.approve(address(turnstile), type(uint256).max);
+        vm.stopPrank();
+    }
+
+    function _mockCcipRouter() internal {
+        vm.mockCall(CCIP_ROUTER, abi.encodeWithSelector(IRouterClient.getFee.selector), abi.encode(uint256(0)));
+        vm.mockCall(CCIP_ROUTER, abi.encodeWithSelector(IRouterClient.ccipSend.selector), abi.encode(bytes32(0)));
+    }
+
+    function _adapterOf(uint64 chainId) internal view returns (CCIPMessagingAdapter) {
+        return chainId == HUB_CHAIN_ID ? messagingAdapter : spokeMessagingAdapter[chainId];
+    }
+
+    function _relayMessages() internal {
+        uint64 chainId = uint64(vm.getChainId());
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; i++) {
+            if (logs[i].topics[0] != IMessagingAdapter.MessageSent.selector) continue;
+            _deliver(
+                chainIdOfAdapter[logs[i].emitter], uint64(uint256(logs[i].topics[1])), abi.decode(logs[i].data, (bytes))
+            );
+        }
+        vm.chainId(chainId);
+    }
+
+    function _deliver(uint64 sourceChainId, uint64 destinationChainId, bytes memory payload) internal {
+        vm.chainId(destinationChainId);
+        vm.prank(CCIP_ROUTER);
+        _adapterOf(destinationChainId)
+            .ccipReceive(
+                Client.Any2EVMMessage({
+                    messageId: keccak256(payload),
+                    sourceChainSelector: ccipSelector[sourceChainId],
+                    sender: abi.encode(address(_adapterOf(sourceChainId))),
+                    data: payload,
+                    destTokenAmounts: new Client.EVMTokenAmount[](0)
+                })
+            );
+    }
+
+    function _receiveFromSpoke(uint64 spokeChainId, ITurnstile.ActionType actionType, bytes memory body) internal {
+        _deliver(spokeChainId, HUB_CHAIN_ID, abi.encode(actionType, body));
+    }
+
+    function _advanceEpoch() internal {
+        vm.warp(block.timestamp + 24 hours);
+        depot.advanceEpoch();
+    }
+
+    function _dispatchOne(Turnstile chainTurnstile, ITurnstile.ActionType actionType, bytes memory data) internal {
+        ITurnstile.Action[] memory actions = new ITurnstile.Action[](1);
+        actions[0] = ITurnstile.Action({ actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS });
+        chainTurnstile.dispatch(actions);
+    }
+
+    function _facilitate(
+        uint64 chainId,
+        ITurnstile.ActionType actionType,
+        bytes memory data,
+        bytes memory signature
+    )
+        internal
+    {
+        vm.chainId(chainId);
+        ITurnstile.Action[] memory actions = new ITurnstile.Action[](1);
+        actions[0] = ITurnstile.Action({ actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS });
+        bytes[] memory signatures = new bytes[](1);
+        signatures[0] = signature;
+        vm.prank(SOLVER_ADDRESS);
+        _turnstile(chainId).facilitate(actions, signatures);
+    }
+
+    function _token(uint64 chainId) internal view returns (MockERC20) {
+        return chainId == HUB_CHAIN_ID ? usdg : spokeUsdg[chainId];
+    }
+
+    function _turnstile(uint64 chainId) internal view returns (Turnstile) {
+        return chainId == HUB_CHAIN_ID ? turnstile : spokeTurnstile[chainId];
+    }
+
+    function _account(uint64 chainId, address account) internal pure returns (bytes28) {
+        return TransitAddressLib.formatTransitAddress(chainId, account);
+    }
+
+    function _asset(uint64 assetChainId) internal view returns (bytes28) {
+        return _account(assetChainId, address(_token(assetChainId)));
+    }
+
+    function _balance(uint64 accountChainId, address account, uint64 assetChainId) internal view returns (uint256) {
+        return depot.balanceOf(_account(accountChainId, account), _asset(assetChainId));
+    }
+
+    function _deposit(address user, uint64 chainId, MockERC20 token, uint64 toChainId, uint256 amount) internal {
+        vm.chainId(chainId);
+        Turnstile chainTurnstile = _turnstile(chainId);
+        token.mint(user, amount);
+        vm.startPrank(user);
+        token.approve(address(chainTurnstile), amount);
+        _dispatchOne(
+            chainTurnstile,
+            ITurnstile.ActionType.Deposit,
+            abi.encode(
+                ITurnstile.DepositAction({
+                    ownerChainId: chainId,
+                    owner: user,
+                    asset: address(token),
+                    amount: amount,
+                    toChainId: toChainId,
+                    to: user,
+                    facilitationFee: 0,
+                    feeReceiverChainId: 0,
+                    feeReceiver: address(0),
+                    deadline: type(uint256).max,
+                    dependsOn: bytes32(0),
+                    salt: bytes32(0),
+                    permit: ITurnstile.Permit({ deadline: 0, v: 0, r: bytes32(0), s: bytes32(0) })
+                })
+            )
+        );
+        vm.stopPrank();
+    }
+
+    function _sign(uint256 privateKey, bytes32 digest) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function _adminCall(AccessManager manager, address target, bytes memory data) internal {
+        vm.prank(ADMIN_MULTISIG);
+        manager.schedule(target, data, 0);
+        vm.warp(block.timestamp + ADMIN_DELAY);
+        vm.prank(ADMIN_MULTISIG);
+        manager.execute(target, data);
+    }
+
+    function _hubAccount(address account) internal pure returns (bytes28) {
+        return TransitAddressLib.formatTransitAddress(HUB_CHAIN_ID, account);
+    }
+
+}

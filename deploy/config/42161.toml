@@ -1,0 +1,29 @@
+# Chain config: Arbitrum One (chain 42161), a spoke. The hub is described in deploy/config/hub.toml. Zero addresses are
+# placeholders, and the deploy reverts on them.
+
+# TODO: set the admin multisig, which receives ADMIN with admin_delay.
+admin_multisig = "0x0000000000000000000000000000000000000000"
+admin_delay = 172800 # 48h
+# TODO: set the vault that holds deposited assets and approves the Turnstile.
+vault = "0x0000000000000000000000000000000000000000"
+ccip_router = "0x141fa059441E0ca23ce184B6A78bafD2A517DdE8"
+# CCIP chain selector of this chain. String: CCIP selectors can exceed the TOML integer range.
+ccip_selector = "4949039107694359620"
+# Gas bounds for messages to this chain, set on each peer's entry for it.
+# CCIP maxPerMsgGasLimit of the Ethereum lane to Arbitrum (FeeQuoter.getDestChainConfig on Ethereum) as of 2026-12-04.
+message_gas_limit = 15000000
+# No floor: senders choose the gas, and an under-gassed message is re-executed at the bridge with more gas.
+minimum_message_gas = 0
+# Finality that messages sent from this chain wait for: "full", "safe" or "blocks" (finality_blocks blocks, 1 to 65535).
+finality = "blocks"
+finality_blocks = 15
+# TODO: set the pauser.
+pauser = "0x0000000000000000000000000000000000000000"
+# TODO: set the solver.
+solver = "0x0000000000000000000000000000000000000000"
+assets = [
+    "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", # USDC (native)
+    "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", # USDT (USD₮0)
+    "0x004B506865409877C9fA29bfb1ebA929984B9bbC", # USDG
+]
+

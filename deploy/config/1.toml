@@ -1,0 +1,29 @@
+# Chain config: Ethereum (chain 1). The hub is described in deploy/config/hub.toml. Zero addresses are placeholders,
+# and the deploy reverts on them.
+
+# TODO: set the admin multisig, which receives ADMIN with admin_delay.
+admin_multisig = "0x0000000000000000000000000000000000000000"
+admin_delay = 172800 # 48h
+# TODO: set the vault that holds deposited assets and approves the Turnstile.
+vault = "0x0000000000000000000000000000000000000000"
+ccip_router = "0x80226fc0Ee2b096224EeAc085Bb9a8cba1146f7D"
+# CCIP chain selector of this chain. String: CCIP selectors can exceed the TOML integer range.
+ccip_selector = "5009297550715157269"
+# Gas bounds for messages to this chain, set on each peer's entry for it.
+# CCIP maxPerMsgGasLimit of the Arbitrum and Robinhood lanes to Ethereum (FeeQuoter.getDestChainConfig on the sending
+# chain) as of 2026-12-04, both 15_000_000; the lowest applies if lanes differ.
+message_gas_limit = 15000000
+# No floor: senders choose the gas, and an under-gassed message is re-executed at the bridge with more gas.
+minimum_message_gas = 0
+# Finality that messages sent from this chain wait for: "full", "safe" or "blocks" (finality_blocks blocks, 1 to 65535).
+finality = "blocks"
+finality_blocks = 15
+# TODO: set the pauser.
+pauser = "0x0000000000000000000000000000000000000000"
+# TODO: set the solver.
+solver = "0x0000000000000000000000000000000000000000"
+assets = [
+    "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", # USDC
+    "0xdAC17F958D2ee523a2206206994597C13D831ec7", # USDT
+    "0xe343167631d89B6Ffc58B88d6b7fB0228795491D", # USDG
+]
