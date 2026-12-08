@@ -27,6 +27,7 @@ abstract contract SharedSetup is Test {
     uint32 constant ADMIN_DELAY = 48 hours;
     uint64 constant MESSAGE_GAS = 500_000;
     uint64 constant MESSAGE_GAS_LIMIT = 1_000_000;
+    bytes4 constant FINALITY = bytes4(uint32(15));
     address constant PREDICATE_FREEZE_MANAGER = 0x363c256D368277BBFaf6EaF65beE123a7AdbA464;
 
     address DEPLOYER = makeAddr("DEPLOYER");
@@ -148,6 +149,8 @@ abstract contract SharedSetup is Test {
             chainConfig[ARBITRUM_CHAIN_ID],
             address(spokeMessagingAdapter[ARBITRUM_CHAIN_ID])
         );
+        messagingAdapter.setRequestedFinality(ROBINHOOD_CHAIN_ID, FINALITY);
+        messagingAdapter.setRequestedFinality(ARBITRUM_CHAIN_ID, FINALITY);
         TransitDeployLib.ChainDeployment memory hubChainDeployment;
         hubChainDeployment.accessManager = accessManager;
         hubChainDeployment.adminMultisig = ADMIN_MULTISIG;
@@ -165,6 +168,7 @@ abstract contract SharedSetup is Test {
             ccipSelector[chainId],
             MESSAGE_GAS_LIMIT,
             0,
+            FINALITY,
             PAUSER_ADDRESS,
             SOLVER_ADDRESS,
             assets

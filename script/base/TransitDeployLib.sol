@@ -15,6 +15,7 @@ import { SpotSwapConductor } from "src/conductor/SpotSwapConductor.sol";
 import { DelayedSettlementSwapConductor } from "src/conductor/DelayedSettlementSwapConductor.sol";
 import { MessagingAdapter } from "src/messaging/MessagingAdapter.sol";
 import { CCIPMessagingAdapter } from "src/messaging/CCIPMessagingAdapter.sol";
+import { FinalityCodec } from "@chainlink/contracts-ccip/libraries/FinalityCodec.sol";
 import { TransitAddressLib } from "src/helpers/TransitAddressLib.sol";
 import { Roles } from "src/helpers/Roles.sol";
 
@@ -31,7 +32,8 @@ library TransitDeployLib {
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
     /// @notice One chain's config, hub or spoke, from config/<chainId>.toml. The CCIP selector and gas bounds describe
-    /// messages to this chain, and are set on each peer's entry for it.
+    /// messages to this chain, and are set on each peer's entry for it. finality is the FinalityCodec-encoded finality
+    /// that messages sent from this chain wait for.
     struct ChainConfig {
         address adminMultisig;
         uint32 adminDelay;
@@ -40,6 +42,7 @@ library TransitDeployLib {
         uint64 ccipSelector;
         uint64 messageGasLimit;
         uint64 minimumMessageGas;
+        bytes4 finality;
         address pauser;
         address solver;
         address[] assets;
@@ -163,7 +166,7 @@ library TransitDeployLib {
         chainDeployment = _deployChain(chainConfig, hubConfig.chainId, deployer);
 
         setPeer(chainDeployment.messagingAdapter, hubConfig.chainId, hubChainConfig, hubMessagingAdapter);
-        /// TODO: set requestedFinality for the hub to WAIT_FOR_SAFE_FLAG once the lane allows `safe` (KDD #19).
+        chainDeployment.messagingAdapter.setRequestedFinality(hubConfig.chainId, chainConfig.finality);
     }
 
     /// @notice Peers adapter to the adapter of chain remoteChainId, with the remote chain's CCIP selector and the gas
@@ -390,9 +393,21 @@ library TransitDeployLib {
         chainConfig.ccipSelector = uint64(vm.parseUint(toml.readString(".ccip_selector")));
         chainConfig.messageGasLimit = uint64(toml.readUint(".message_gas_limit"));
         chainConfig.minimumMessageGas = uint64(toml.readUint(".minimum_message_gas"));
+        chainConfig.finality = readFinality(toml);
         chainConfig.pauser = toml.readAddress(".pauser");
         chainConfig.solver = toml.readAddress(".solver");
         chainConfig.assets = toml.readAddressArray(".assets");
+    }
+
+    /// @notice Encodes .finality ("full", "safe" or "blocks") and, for "blocks", .finality_blocks (1 to 65535).
+    function readFinality(string memory toml) internal pure returns (bytes4) {
+        bytes32 mode = keccak256(bytes(toml.readString(".finality")));
+        if (mode == keccak256("full")) return FinalityCodec.WAIT_FOR_FINALITY_FLAG;
+        if (mode == keccak256("safe")) return FinalityCodec.WAIT_FOR_SAFE_FLAG;
+        require(mode == keccak256("blocks"), "config: unknown finality");
+        uint256 blocks = toml.readUint(".finality_blocks");
+        require(blocks != 0 && blocks <= FinalityCodec.MAX_BLOCK_DEPTH, "config: finality_blocks out of range");
+        return bytes4(uint32(blocks));
     }
 
     function readHubConfig(string memory dir) internal view returns (HubConfig memory hubConfig) {

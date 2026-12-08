@@ -14,6 +14,9 @@ ccip_selector = "4949039107694359620"
 message_gas_limit = 15000000
 # No floor: senders choose the gas, and an under-gassed message is re-executed at the bridge with more gas.
 minimum_message_gas = 0
+# Finality that messages sent from this chain wait for: "full", "safe" or "blocks" (finality_blocks blocks, 1 to 65535).
+finality = "blocks"
+finality_blocks = 15
 # TODO: set the pauser.
 pauser = "0x0000000000000000000000000000000000000000"
 # TODO: set the solver.
