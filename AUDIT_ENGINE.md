@@ -1,6 +1,6 @@
 # Transit (Terminal) — Audit Engine Protocol Docs
 
-Commit audited: `paxoslabs/transit-contracts` branch `nick/main` at `40499ab`. Every statement below describes that commit.
+Commit audited: `paxoslabs/transit-contracts` branch `carson/docs` at `6e2328d` (`nick/fixes-pashov` merged with `nick/deploy-script`). Every statement below describes that commit.
 
 ---
 
@@ -34,7 +34,7 @@ The design draws on known models:
 - **Delayed settlement with 1% collateral.** In `DelayedSettlementSwapConductor`, a "collateralized" order posts `divUp(amount, 100)` at settlement and must repay the rest within its `settlementPeriod` (at most 1 day). If it doesn't, the collateral goes to `PENALTY_RECIPIENT_ACCOUNT_ID` and the counterparty is refunded.
 - **The sender travels as a calldata suffix.** When the Turnstile calls a conductor, it appends `bytes28 accountId ++ bytes4 flags`. `ConductorGatedByTurnstile` reads this suffix only when `msg.sender == TURNSTILE`.
 - **Generic messages are gated by a whitelist.** A user can make the hub Turnstile call any whitelisted `(target, selector)`, from the hub or from a spoke. The Turnstile refuses targets that hold a VAULT allowance, selectors mapped to the TURNSTILE role, and the ERC-20 `transferFrom` selector.
-- **Replay protection by message hash and salts, not nonces.** `messageStatus[digestMessage(sourceChainId, actionType, body)]` is recorded on both the sending and the executing Turnstile. `dependsOn` lets one action require that another message hash has already been recorded on the same Turnstile.
+- **Replay protection by message hash and salts, not nonces.** `messageStatus[digestMessage(sourceChainId, actionType, body)]` is recorded on both the sending and the executing Turnstile. Each message's salt is the EIP-712 hash of its originating action, so it is bound to the sending Turnstile. `dependsOn` lets one action require that another message hash has already been recorded on the same Turnstile.
 
 ### 1.3 Actors
 
@@ -82,7 +82,7 @@ Users differ along two independent axes: where their account lives, and whether 
 - **Predicate (FREEZE_MANAGER).** Compliance partner that freezes and unfreezes addresses on all chains.
 - **Protocol admin (ADMIN).** A multisig with a 48h execution delay. Configuration, module swaps and recovery.
 - **Pauser (PAUSER).** A dedicated ops EOA on every chain, not the multisig, with no delay, so the Turnstiles and the Depot can be paused immediately in an incident. It can only pause.
-- **Unpauser (UNPAUSER).** The protocol admin multisig, on every chain. Pausing is deliberately easy (one EOA), while unpausing needs the multisig's higher level of trust.
+- **Fast admin (FAST_ADMIN).** The protocol admin multisig, on every chain, with no execution delay. It unpauses, blocks messages, suspends a chain's messaging and changes peer gas limits immediately, so incident response does not wait out the 48h ADMIN delay. Pausing is deliberately easy (one EOA), while unpausing needs the multisig's higher level of trust.
 
 Privileges and trust for every role are in 4.1.
 
@@ -117,7 +117,7 @@ Spoke-initiated versions add a CCIP hop to the hub; hub-initiated versions execu
 8. **Cancel an order.** `SwapConductor.requestOrderCancellation(orderHash)`, called from the order owner's account (the cancellation is keyed by the sender account): directly, through a Generic, or facilitated (hub-owned accounts only). It takes effect at `settlementEpoch + 1`, or at the current epoch if facilitated. The epoch is read when the call executes on the hub, so a cancellation sent from a spoke counts from its CCIP delivery. Off-chain cancellations sent to the backend are honored by the backend only.
 9. **Spot settlement.** `SpotSwapConductor.settle(epoch, OrderFill[], Fee[])` (SOLVER) → `Depot.transferAmong` → `Depot.advanceEpoch`. Synchronous and atomic.
 10. **Delayed settlement.**
-    - `DelayedSettlementSwapConductor.settle(epoch, orders, signatures, PairedFill[])` (SOLVER) escrows each leg into the conductor's own Depot account through `Depot.transferAmong`, then calls `advanceEpoch`. Pairs with no collateralized side are released in the same call.
+    - `DelayedSettlementSwapConductor.settle(epoch, orders, signatures, PairedFill[])` (SOLVER) escrows each leg into the conductor's own Depot account through `Depot.transferAmong`, then calls `advanceEpoch`. Pairs whose legs both owe nothing (no collateralized side) are released in the same call.
       - Then `repay(escrowId, side)` by the collateralized leg's owner. When the second debt is repaid, `_release` pays both receivers and the fees.
       - Or, after the deadline, anyone calls `reclaim(escrowIds)`.
       - Asynchronous; repay is bounded by `escrowDeadline`.
@@ -129,7 +129,7 @@ Spoke-initiated versions add a CCIP hop to the hub; hub-initiated versions execu
 
 - Everything under `test/` and `lib/` is out of scope as code under review. A vulnerability in a `lib/` dependency (OpenZeppelin AccessManager/AccessManaged/Pausable, Solady ECDSA/EIP712/SafeTransferLib/FixedPointMathLib/SafeCastLib, Chainlink CCIP `CCIPReceiver`/`Client`/`ExtraArgsCodec`, Predicate `IFreezable`) is in scope only where it causes an impact in an in-scope contract.
 - The `VAULT` contracts themselves are out of scope. Each is an address outside the protocol (a Safe, an MPC wallet or a contract); see 3.3.
-- There are no deploy scripts at this commit. `test/integration/SharedSetup.sol` is the reference wiring for roles, routes and whitelists (see 4.2). It is not itself in scope.
+- The deploy scripts (`script/Deploy.s.sol`, `script/FinalizeHub.s.sol`, `script/base/TransitDeployLib.sol`) are in scope. They set the production roles, routes and whitelists described in 4.1 and 4.2. The configs under `deploy/config/` hold placeholder values and are out of scope; 4.2 gives the production values. `test/integration/SharedSetup.sol` deploys through `TransitDeployLib` and is not itself in scope.
 
 ---
 
@@ -152,7 +152,7 @@ It holds no tokens and has no user-facing functions. Every write is a primitive 
 
 - `forceTransferFrom` (ADMIN) bypasses every check, including pause, freeze and reservations.
 - `advanceEpoch` is CONDUCTOR-restricted for the first 24h after the last advance and open to anyone after that.
-- `pause`/`unpause` are restricted to PAUSER and UNPAUSER.
+- `pause`/`unpause` are restricted to PAUSER and FAST_ADMIN.
 
 The Depot cannot be redeployed: every conductor points at it immutably.
 
@@ -363,11 +363,11 @@ Pairwise swaps where one or both sides may be "collateralized": they post 1% at 
    - `escrowDeadline = block.timestamp + period`.
 5. Per leg (side s):
    - Limit check: `amounts[1−s] − fees[1−s] >= fullMulDivUp(amounts[s], buyAmount, sellAmount)`, else `LimitPrice`. A side's limit is checked against what it will receive after the counterparty leg's fee.
-   - `collateral = collateralized ? divUp(amount, 100) : 0`; `debt = amount − collateral`.
+   - `collateral = collateralized ? divUp(amount, 100) : 0`; `debt = collateralized ? amount − collateral : 0`. A collateralized leg with `debt == 0` (an amount of 1) reverts `ZeroDebt`.
    - The leg is stored as `{accountId, receiverAccountId, assetId (= sell token), amount, debt, collateral, fee}`.
    - Delta: move `collateral` (if collateralized) or the full `amount` from the owner to the escrow account.
-6. Fill accounting per order across all pairs in the batch: `NotPartiallyFillable` if a non-partial order's total `sellFilled != sellAmount`; then `_recordFill` (`Overfill`, `Cancelled`).
-7. `Depot.transferAmong` (debits only into the escrow account). Pairs with no collateralized side are `_release`d immediately. Then `advanceEpoch`.
+6. Fill accounting per order across all pairs in the batch: `NotPartiallyFillable` if a non-partial order's total `sellFilled != sellAmount`; then `_recordFill` (`Overfill`, `Cancelled`). The buy amount recorded and emitted in `Filled` is net of the counterparty legs' fees, and `FeeApplied(orderHash, ownerAccountId, fee)` is emitted per order.
+7. `Depot.transferAmong` (debits only into the escrow account). Pairs whose legs both have `debt == 0` are `_release`d immediately. Then `advanceEpoch`.
 
 `repay(escrowId, side)`
 
@@ -379,7 +379,7 @@ Pairwise swaps where one or both sides may be "collateralized": they post 1% at 
 `_release(escrowId)`
 
 - Deletes the escrow.
-- If either leg owner is frozen, it refunds both legs to their owners (each `amount`) and emits `Reclaimed`.
+- If either leg owner is frozen, it refunds both legs to their owners (each `amount`) and emits `Refunded`.
 - Otherwise, for each leg it sends `amount − fee` to the *counterparty's* receiver and `fee` to `SURPLUS_RECIPIENT_ACCOUNT_ID`, then emits `Released`.
 
 `reclaim(escrowIds[])`, anyone:
@@ -409,8 +409,9 @@ One `Turnstile` on every chain, with immutable `VAULT`. It is the single user en
 - `dispatch(Action[])`: anyone, payable.
 - `facilitate(Action[], bytes[] sigs)`: SOLVER, payable. The actor of each action is the ECDSA signer of that action's EIP-712 hash (domain `("Transit Turnstile", "1")`) instead of `msg.sender`.
 - `handleReceivedMessage(chainId, payload)`: MESSAGING_ADAPTER.
-- **Admin, all ADMIN:** `setMessagingAdapter`, `setHubWarehouseConductor` (hub only), `setRoutable`, `setAssetWhitelisted`, `blockMessage`.
-- **Pause:** `pause` (PAUSER) and `unpause` (UNPAUSER).
+- **Admin, all ADMIN:** `setMessagingAdapter`, `setHubWarehouseConductor` (hub only), `setRoutable`, `setAssetWhitelisted`.
+- **FAST_ADMIN (no delay):** `blockMessage`, `unpause`.
+- **Pause:** `pause` (PAUSER) and `unpause` (FAST_ADMIN).
 
 `Action` = `{ActionType actionType (Deposit|Withdrawal|Generic), bytes data, uint256 bridgeFee, uint64 messageGas}`. `Σ bridgeFee` must equal `msg.value` (`BridgeFeeMismatch`).
 
@@ -420,7 +421,7 @@ One `Turnstile` on every chain, with immutable `VAULT`. It is the single user en
   - Requires `ownerChainId == block.chainid` and actor == `owner` (`NotOwner`); `dependsOn` already recorded; `block.timestamp <= deadline`; a valid `to` account; `amount > 0`; `facilitationFee <= amount`; a valid fee receiver if the fee is non-zero; and `assetWhitelisted[asset]`.
   - Optional permit: if `permit.deadline != 0`, the Turnstile `try`s the permit; if it fails, it requires the existing allowance to be enough.
   - Then `safeTransferFrom(owner → VAULT)` and emit `Deposit`.
-  - Message: `DepositMessage{asset, amount, fromAccountId = (this chain, owner), toAccountId, facilitationFee, feeReceiverAccountId, salt}`, sent to the hub.
+  - Message: `DepositMessage{asset, amount, fromAccountId = (this chain, owner), toAccountId, facilitationFee, feeReceiverAccountId, salt = hashDepositAction(action)}`, sent to the hub.
 - **Withdrawal (**`WithdrawalAction`**), hub only** (`hubWarehouseConductor` is unset on spokes, so this reverts `NoHandler` there)
   - Checks `dependsOn`.
   - The actor is `(hub, signer or msg.sender)`.
@@ -429,18 +430,18 @@ One `Turnstile` on every chain, with immutable `VAULT`. It is the single user en
   - Otherwise: `WithdrawalMessage{asset, amount = executed amount, to, salt = hashWithdrawalAction(action)}` to `assetChainId`.
 - **Generic (**`GenericAction{ownerChainId, owner, target, data, deadline, dependsOn, salt}`**)**
   - Requires `ownerChainId == block.chainid` and actor == `owner`, then checks `dependsOn`.
-  - Message: `GenericMessage{sender, target, data, deadline, salt}`, sent to the hub. From the hub it executes locally.
+  - Message: `GenericMessage{sender, target, data, deadline, salt = hashGenericAction(action)}`, sent to the hub. From the hub it executes locally.
   - On execution (on the hub): `block.timestamp <= deadline` (`Expired`) and `_isRoutable(target, selector)`. Then `target.call(data ++ (sourceChainId, sender) ++ flags)`.
 - `_handleMessage`
   - `hash = keccak256(abi.encode(sourceChainId, actionType, body))`.
-  - Reverts `MessageBlocked` or `MessageReplay` if the status is already set; otherwise marks it `Executed`.
+  - Reverts `MessageIsBlocked` or `MessageReplay` if the status is already set; otherwise marks it `Executed`.
   - Same-chain: requires `bridgeFee == 0` (`NoBridgeFee`) and executes locally.
   - Cross-chain: forwards `bridgeFee` to `MessagingAdapter.send`.
   - The sending Turnstile records the hash as `Executed` when it *sends*; the receiving Turnstile records it when it executes. So `dependsOn` proves "sent from or executed on this Turnstile", not "executed on the destination".
 - `_executeMessageLocally` is `whenNotPaused`. A failing target call bubbles its revert, so a cross-chain delivery reverts as a whole and stays retryable at CCIP.
 - **Facilitated flag.** It is set only for same-chain execution (`facilitate` on the hub). It never crosses chains, so a spoke `facilitate` is only a gas relay.
 - **Routing guard** `_isRoutable`, checked both in `setRoutable` and at execution: the `(target, selector)` must be whitelisted, the selector must not be mapped to `Roles.TURNSTILE`, and the target must report no non-zero `allowance(VAULT, this)`. `setRoutable` also refuses `IERC20.transferFrom.selector`.
-- `blockMessage(hash)` (ADMIN) sets the status to `Blocked`. It reverts `MessageReplay` if the message has already executed, and emits no event.
+- `blockMessage(hash)` (FAST_ADMIN) sets the status to `Blocked`. It reverts `MessageReplay` if the message has already executed, and emits `MessageBlocked(hash)`.
 - `ConductorGatedByTurnstile`
   - `_senderAccountId()` is `(block.chainid, msg.sender)` unless `msg.sender == TURNSTILE`; then it is the 28-byte account from the last 32 bytes of calldata.
   - `_facilitated()` is true only when the Turnstile set `FACILITATED_FLAG`.
@@ -478,20 +479,20 @@ Moves Turnstile payloads between chains.
   - `remoteId` is the CCIP chain selector.
   - Fees are paid in native gas.
   - `extraArgs` are GenericExtraArgsV3 with a `uint32` gas limit and `requestedFinality[chainId]` (default `0x00000000`, full finality).
-  - Its receiver config accepts `WAIT_FOR_SAFE_FLAG`.
-  - `setRequestedFinality` is ADMIN.
+  - Its receiver config returns `ALLOWED_FINALITY`, which accepts every finality mode (full, safe, or any block depth from 1). Finality is chosen on the sending side only.
+  - `setRequestedFinality` is ADMIN. `setAllowMessagesFromChain`, `setAllowMessagesToChain` and `setPeerGasLimit` are FAST_ADMIN.
 - The adapter keeps a `receive()` and an ADMIN `withdrawETH`.
 
 **Appendix A.5 (cross-chain)**
 
 - **Provider.** Chainlink CCIP is trusted for authenticity and delivery (3.3). Messages are unordered. Replay protection is the Turnstile's `messageStatus`.
 - **Trusted senders.** One peer adapter per chain, set by ADMIN. The source chainId the Turnstile receives comes from the adapter's mapping, not from the payload, so a spoke cannot spoof another chain's accounts.
-- **Failed messages.** Every failed execution reverts the whole CCIP delivery. The message stays at CCIP, where anyone can manually execute it once the cause is cleared. The source chain's state does not change: the deposit is already in the VAULT, or the hub burn has already happened. ADMIN `blockMessage` permanently kills a message that must never execute.
+- **Failed messages.** Every failed execution reverts the whole CCIP delivery. The message stays at CCIP, where anyone can manually execute it once the cause is cleared. The source chain's state does not change: the deposit is already in the VAULT, or the hub burn has already happened. FAST_ADMIN `blockMessage` permanently kills a message that must never execute.
 - **Expiry.** Generic messages carry `deadline`, checked at execution. Deposit messages have no expiry at the destination. Withdrawal messages have no expiry.
 - **Gas.** The caller chooses `messageGas` within the peer's bounds and pays the CCIP fee in `msg.value`.
 - **Hub-local actions.** These skip the adapter entirely.
-- **Suspending a chain.** `setAllowMessagesFromChain` / `setAllowMessagesToChain`, or pausing that chain's Turnstile. In-flight messages to a suspended or paused destination revert at delivery and stay at CCIP until resumed.
-- **Re-orgs.** Sends request full finality; see 4.3.
+- **Suspending a chain.** `setAllowMessagesFromChain` / `setAllowMessagesToChain` (FAST_ADMIN, immediate), or pausing that chain's Turnstile. In-flight messages to a suspended or paused destination revert at delivery and stay at CCIP until resumed.
+- **Re-orgs.** Sends wait for a configured block depth; see 4.3.
 
 ### 2.8 AddressFreezeList and helpers (`src/AddressFreezeList.sol`, `src/helpers/*.sol`)
 
@@ -559,7 +560,7 @@ The Terminal backend reads only the values listed below to decide which orders a
 
 No other event or view function is relied on.
 
-`blockMessage` and message execution on the destination emit no Turnstile event. The backend polls `messageStatus`; this is intended.
+Message execution on the destination emits no Turnstile event. The backend polls `messageStatus`; this is intended.
 
 ---
 
@@ -569,9 +570,9 @@ No other event or view function is relied on.
 
 Roles are OpenZeppelin AccessManager role IDs (`src/helpers/Roles.sol`), one AccessManager per chain. Restricted functions that are not mapped default to ADMIN.
 
-- **ADMIN (0) — Fully trusted.** A multisig with a 48h execution delay. It can call every unmapped function: configuration, `Depot.forceTransferFrom`, `Turnstile.blockMessage`, `setRoutable`, `setPeer`, `setRequestedFinality`, `setAddressFreezeList`, and role grants. The deployer wires everything, then hands ADMIN to the multisig and renounces its own.
-- **PAUSER (1) — Partially trusted.** An ops EOA on every chain. It can call `Turnstile.pause` and `Depot.pause` at any time. It must not be able to unpause, move funds, or change configuration. A pause stops users' deposits, withdrawals, transfers and trades until UNPAUSER acts; this is intended (see 4.3).
-- **UNPAUSER (7) — Fully trusted.** The protocol admin multisig, granted on every chain. Calls `Turnstile.unpause` and `Depot.unpause`. Unpausing is restricted to the multisig on purpose: pausing is easy and unpausing requires the highest level of trust.
+- **ADMIN (0) — Fully trusted.** A multisig with a 48h execution delay. It can call every unmapped function: configuration, `Depot.forceTransferFrom`, `setRoutable`, `setPeer`, `setRequestedFinality`, `setAddressFreezeList`, and role grants. The deployer wires everything, then grants ADMIN to the multisig with the delay and renounces its own: each spoke at the end of its `Deploy`, the hub in `FinalizeHub` after peering the hub to every spoke.
+- **PAUSER (1) — Partially trusted.** An ops EOA on every chain. It can call `Turnstile.pause` and `Depot.pause` at any time. It must not be able to unpause, move funds, or change configuration. A pause stops users' deposits, withdrawals, transfers and trades until FAST_ADMIN acts; this is intended (see 4.3).
+- **FAST_ADMIN (7) — Fully trusted.** The protocol admin multisig, granted on every chain with no execution delay. Calls `Turnstile.unpause`, `Depot.unpause`, `Turnstile.blockMessage`, and the adapter's `setAllowMessagesFromChain`, `setAllowMessagesToChain` and `setPeerGasLimit`. Unpausing is restricted to the multisig on purpose: pausing is easy and unpausing requires the highest level of trust. These calls take effect without the 48h window, so a wrongly blocked message or wrongly suspended chain is not preceded by any notice to users. This is intended: ADMIN and FAST_ADMIN are the same multisig.
 - **MESSAGING_ADAPTER (2) — Fully trusted.** The local `CCIPMessagingAdapter` contract (in scope). Calls `Turnstile.handleReceivedMessage`.
 - **CONDUCTOR (4) — Fully trusted.** The four conductor contracts (in scope). They call the Depot primitives and `advanceEpoch`.
 - **TURNSTILE (5) — Fully trusted.** The hub Turnstile contract. Calls `HubWarehouseConductor.receiveDeposit` and `executeWithdrawal`.
@@ -609,10 +610,11 @@ Roles are OpenZeppelin AccessManager role IDs (`src/helpers/Roles.sol`), one Acc
 - **AccessManager ADMIN execution delay.** Set by `grantRole(ADMIN, multisig, delay)`. Production value: 48h.
 - `MessagingAdapter.setPeer(chainId, peer, remoteId, messageGasLimit, minimumMessageGas, allowFrom, allowTo)` (ADMIN)
   - `peer` is the peer adapter's address as `bytes32`, and `remoteId` is that chain's CCIP selector.
-  - `messageGasLimit`: valid range 1 to `type(uint32).max`. Larger values make CCIP sends revert at `SafeCastLib.toUint32`. Production value: 1,000,000. Generic messages call arbitrary whitelisted targets, so the cap is set high. The caller chooses `messageGas` per action and pays the CCIP fee for the gas it requests.
+  - `messageGasLimit`: valid range 1 to `type(uint32).max`. Larger values make CCIP sends revert at `SafeCastLib.toUint32`. Production values are the CCIP lane maxima for the destination chain: 15,000,000 for messages to Ethereum and to Arbitrum One, 8,000,000 for messages to Robinhood Chain. Generic messages call arbitrary whitelisted targets, so the cap is set high. The caller chooses `messageGas` per action and pays the CCIP fee for the gas it requests.
   - `minimumMessageGas` must be ≤ `messageGasLimit`. Production value: 0. A caller who sends too little `messageGas` delays only their own message, which can be manually executed at CCIP with more gas (6.1).
   - One peer per chain, for hub↔spoke pairs only. Spokes do not peer with each other.
-- `CCIPMessagingAdapter.setRequestedFinality(chainId, finality)` (ADMIN). Valid values: `0x00000000` (full finality, the production value) or `0x00010000` (safe/FCR, only once the CCIP lane allows it).
+- `MessagingAdapter.setPeerGasLimit(chainId, messageGasLimit)` (FAST_ADMIN). Valid range: `minimumMessageGas` to `type(uint32).max`; the function itself only rejects 0. Production values as for `setPeer`.
+- `CCIPMessagingAdapter.setRequestedFinality(chainId, finality)` (ADMIN). Valid values: `0x00000000` (full finality), `0x00010000` (safe/FCR) or a block depth `0x00000001`–`0x0000FFFF`, each only if the CCIP lane allows it. Production value: a block depth of 15 (`0x0000000F`) on every lane, in both directions. The deploy scripts set it before handing off ADMIN, from each sending chain's `finality` config (`"full"`, `"safe"` or `"blocks"` with `finality_blocks`): each spoke for messages to the hub, and `FinalizeHub` on the hub for messages to each spoke.
 - `Turnstile.setAssetWhitelisted` (ADMIN, per chain). Each chain's Turnstile whitelists only that chain's own token contracts:
   - Ethereum (hub): USDC, USDT, USDG.
   - Arbitrum One: USDC, USDT, USDG.
@@ -621,7 +623,7 @@ Roles are OpenZeppelin AccessManager role IDs (`src/helpers/Roles.sol`), one Acc
   - `HubWarehouseConductor.requestWithdrawal` and `cancelWithdrawal`;
   - `UserConductor.requestTransfer`, `executeTransfer` and `cancelTransfer`;
   - `SpotSwapConductor.preApprove` and `requestOrderCancellation`;
-  - `DelayedSettlementSwapConductor.preApprove`, `requestOrderCancellation` and `repay`.
+  - `DelayedSettlementSwapConductor.preApprove`, `requestOrderCancellation`, `repay` and `reclaim`.
 
   No token contract or TURNSTILE-mapped selector is ever routed (enforced). No VAULT is ever routed as a Generic target.
 - `Turnstile.setHubWarehouseConductor` (ADMIN, hub only) and `setMessagingAdapter` (ADMIN). Must point at the deployed contracts.
@@ -641,10 +643,10 @@ Roles are OpenZeppelin AccessManager role IDs (`src/helpers/Roles.sol`), one Acc
   - If it is offline: users cannot trade or use facilitated actions. A withdrawal or transfer request becomes executable by anyone once `advanceEpoch` is called, at most 24 hours after the last advance. Spoke-owned accounts also wait for CCIP delivery. This is intended.
 - **Epoch advance race.** A permissionless `advanceEpoch` landing before a pending `settle` makes that settle revert `BadEpoch`, and the solver rebuilds the batch; this is intended.
 - **CCIP liveness.** If CCIP is delayed or down, deposits are not credited, cross-chain withdrawals are not released, and spoke-owned accounts' Generic actions (requests, pre-approvals, cancellations, repayments) are not delivered until it recovers. The user bears the delay; this is intended. Tokens are not lost: deposits sit in the source VAULT, and burned withdrawals are released when the message is delivered or manually executed.
-- **Re-orgs.** Messages are sent with full finality (`requestedFinality = 0`). Re-orgs of finalized blocks are out of scope. Re-orgs of non-finalized blocks on the source chain cannot affect messages, because CCIP sends only after finality.
+- **Re-orgs.** Messages are sent after the block depth set in 4.2 (15 blocks). A source-chain re-org within that depth cannot affect messages, because CCIP sends only after it. A re-org deeper than the configured depth is out of scope: it could deliver a message whose source transaction no longer exists, for example crediting a deposit on the hub whose tokens never reached the source VAULT, a loss to the protocol.
 - **Sequencer downtime on a sequencer-ordered spoke.** Deposits, releases and spoke-originated actions on that chain are delayed until the sequencer resumes. The user bears the delay; this is intended. A missed repayment deadline caused by this is covered in 6.1, Delayed settlement.
 - **Manual CCIP execution.** Anyone may manually execute a failed message once its cause is cleared. Ops does so after an unpause or other fix.
-- **Pauses.** The pauser EOA pauses in an incident; the admin multisig unpauses (UNPAUSER). For the delayed-settlement interaction, see 6.2.
+- **Pauses.** The pauser EOA pauses in an incident; the admin multisig unpauses (FAST_ADMIN). For the delayed-settlement interaction, see 6.2.
 
 ---
 
@@ -691,23 +693,25 @@ None. This is the first external audit of this codebase.
 - **Freeze at release unwinds the swap.** If either leg owner is frozen when an escrow is released, `_release` refunds both legs to their owners and nobody is penalized. Both parties' swap is undone. This is intended.
 - `filledAmount` **is not restored.** It stays unchanged after `reclaim` or a freeze refund, so the reclaimed portion of the owner's order cannot be filled again. This is intended.
 - **No fees on reclaim.** `reclaim` charges no fees. This is intended.
+- **A collateralized fill of 1 reverts.** Its collateral rounds up to the whole amount, leaving no debt, so `settle` reverts `ZeroDebt` and SOLVER must fill that order differently. This is intended.
 
 **Turnstile and messaging**
 
 - **Blocklisted or paused token (3.2).**
   - A deposit from a blocklisted owner, or while the token is paused, reverts for that owner only.
   - A withdrawal whose release on the destination chain reverts (recipient blocklisted, token paused, or that chain's Turnstile paused) has already burned the owner's hub balance. The message stays at CCIP until the cause is cleared and anyone executes it manually.
-  - If the cause is never cleared, the owner's funds stay unreleased until ADMIN re-credits them (`forceTransferFrom` from the zero account together with `blockMessage`).
+  - If the cause is never cleared, the owner's funds stay unreleased until the admin multisig re-credits them (ADMIN `forceTransferFrom` from the zero account, together with FAST_ADMIN `blockMessage`).
   - The loss of timing is the owner's alone. This is intended.
 - **Same for any failed delivery.** Every cross-chain message whose execution reverts stays at CCIP for manual execution. Nothing is recorded on the destination and nothing is undone on the source. This applies to Deposit, Withdrawal and Generic messages: a paused Depot or Turnstile, an expired Generic `deadline`, a failing target call, or a frozen account. A Generic message past its `deadline` can never execute; it carries no funds, so its sender loses only that action. This is intended.
-- `blockMessage` **is permanent.** It has no undo and acts only on the Turnstile it is called on. It can be called on hashes that have not been sent yet. A wrongly blocked message is lost to its user unless ADMIN compensates them. This is intended (ADMIN is trusted).
+- `blockMessage` **is permanent.** It is FAST_ADMIN and takes effect immediately, without the 48h ADMIN delay. It has no undo and acts only on the Turnstile it is called on. It can be called on hashes that have not been sent yet. A wrongly blocked message is lost to its user unless ADMIN compensates them with `forceTransferFrom`. This is intended (ADMIN and FAST_ADMIN are trusted).
 - **Zero-amount withdrawals refund to the caller.** A withdrawal that executes for 0 sends no message and refunds that action's `bridgeFee` to `msg.sender`, which in a `facilitate` call is SOLVER. The request is still consumed. This is intended.
 - **Overpaid bridge fees are lost.** The CCIP router keeps all of `msg.value`. The payer loses any amount above the quote. This is intended.
 - **Low** `messageGas` **is the payer's problem.** A `messageGas` too low for destination execution makes the delivery revert at CCIP. It is recoverable by manual execution with more gas. Only the sender's action is delayed. This is intended.
-- `dependsOn` **is local.** `dependsOn` checks only the `messageStatus` of the Turnstile where the dependent action is dispatched. For a cross-chain parent it proves the parent was *sent*, not executed on the destination. An action whose `dependsOn` is a hash that never becomes `Executed` there can never be dispatched; only that signer's action is lost. This is intended.
+- `dependsOn` **is local.** `dependsOn` checks only the `messageStatus` of the Turnstile where the dependent action is dispatched. For a cross-chain parent it proves the parent was *sent*, not executed on the destination. An action whose `dependsOn` is a hash that never becomes `Executed` there can never be dispatched; only that signer's action is lost. `dependsOn` is not intended for withdrawal requests: a withdrawal request whose `dependsOn` never becomes satisfiable keeps its reservation until the owner calls `cancelWithdrawal`. This is intended.
+- `dependsOn` **is satisfied by any recorded hash.** A parent that moved nothing, or one the owner submitted themselves instead of SOLVER, still lets SOLVER collect a fee action that depends on it. The loss is at most that user's signed fee, which they agreed to pay. This is intended.
 - **Short Generic calldata.** A Generic call whose `data` is shorter than the target function's ABI lets the appended 32-byte sender suffix fill the missing trailing argument. The caller could have passed that value explicitly, and `_senderAccountId()` still reads the real suffix. No other account is affected. This is intended.
 - **Facilitation is local.** The facilitated flag applies only to actions executed on the chain where `facilitate` is called. A spoke `facilitate` is a gas relay, and its Generic messages arrive on the hub as unfacilitated. This is intended.
-- **Swapped contracts kill old signatures.** Signatures and pre-approvals die when a contract is swapped: every EIP-712 domain includes `verifyingContract`, and `WithdrawalAction.conductor` must equal the executing `HubWarehouseConductor`. Users must re-sign after a swap. Their old orders and withdrawal actions can no longer execute. This is intended.
+- **Swapped contracts kill old signatures.** Signatures and pre-approvals die when a contract is swapped: every EIP-712 domain includes `verifyingContract`, and `WithdrawalAction.conductor` must equal the executing `HubWarehouseConductor`. Users must re-sign after a swap. Their old orders and withdrawal actions can no longer execute. Because message salts are action hashes in the sending Turnstile's domain, a replacement Turnstile's messages never collide with its predecessor's at the destination. This is intended.
 - **Deposit** `to` **is the user's choice.** A deposit's `toChainId`/`to` can name any account. Depositing to an account the depositor does not control loses only the depositor's funds. This is intended.
 
 **AddressFreezeList**
@@ -744,7 +748,7 @@ forge build
 forge test
 ```
 
-At this commit: 620 tests in 18 suites, all passing. The suite includes unit tests (`test/unit/`), integration tests (`test/integration/`), an invariant test (`test/invariant/ReservationInvariant.t.sol`) and one fork test.
+At this commit: 635 tests in 18 suites, all passing (the fork test skips without `ETH_RPC`). There are no tests for the deploy scripts. The suite includes unit tests (`test/unit/`), integration tests (`test/integration/`), an invariant test (`test/invariant/ReservationInvariant.t.sol`) and one fork test.
 
 **Fork tests / environment variables.** Only `test/fork/CCIPFinality.t.sol` forks; it skips when `ETH_RPC` is unset. RPC aliases in `foundry.toml`: `ETH_RPC`, `RH_RPC`, `ARB_RPC` (set in `.env`).
 
@@ -756,7 +760,9 @@ At this commit: 620 tests in 18 suites, all passing. The suite includes unit tes
 - the spokes are Robinhood (4663) and Arbitrum (42161), each with its own AccessManager, Turnstile, adapter and USDG mock;
 - every Turnstile shares one `VAULT` address, which has approved them;
 - the CCIP router is mocked (fee 0, `ccipSend` returns 0);
-- roles and routes are wired as listed in 4.2, except that `cancelWithdrawal` and `cancelTransfer` are not yet routed in `SharedSetup` (route them in a PoC with `_adminCall(accessManager, address(turnstile), abi.encodeCall(turnstile.setRoutable, (...)))` if needed; note `_adminCall` warps time by 48h);
+- `setUp` deploys through `TransitDeployLib` in the same order as the scripts (hub, each spoke with its hand-off, then the hub's peering and hand-off), so roles and routes are wired as listed in 4.1 and 4.2;
+- differences from production: every peer's `messageGasLimit` is 1,000,000; `requestedFinality` is 15 blocks as in production, but the mocked router ignores it;
+- `_adminCall` schedules, warps 48h and executes as ADMIN_MULTISIG;
 - logs are recorded from `setUp` (`vm.recordLogs()`).
 
 ```solidity
@@ -779,6 +785,7 @@ contract PoC is SharedSetup {
         // _adminCall(accessManager, target, data)            schedule + wait 48h + execute as ADMIN
         // _account(chainId, addr), _hubAccount(addr), _asset(chainId), _balance(accountChainId, addr, assetChainId)
         // _token(chainId), _turnstile(chainId)               per-chain token mock and Turnstile
+        // _deploySpokeTurnstile(chainId, token)              deploy a replacement spoke Turnstile over an existing token
         // Contracts: depot, turnstile, hubWarehouseConductor, userConductor, spotSwapConductor,
         //            delayedSettlementSwapConductor, addressFreezeList, messagingAdapter, spokeTurnstile[chainId], usdc, usdg
         // Actors: SOLVER_ADDRESS, PAUSER_ADDRESS, ADMIN_MULTISIG, PREDICATE_FREEZE_MANAGER, VAULT
