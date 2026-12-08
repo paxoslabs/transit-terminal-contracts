@@ -20,12 +20,14 @@ contract FinalizeHub is Script {
         for (uint256 i; i < spokeIds.length; i++) {
             spokeConfigs[i] = TransitDeployLib.readChainConfig(dir, spokeIds[i]);
         }
-        finalize(dir, spokeIds, spokeConfigs);
+        finalize(dir, TransitDeployLib.readChainConfig(dir, block.chainid), spokeIds, spokeConfigs);
     }
 
-    /// @notice Peers the hub to each spoke, using its config and its artifact under dir, then hands off ADMIN.
+    /// @notice Peers the hub to each spoke, using its config and its artifact under dir, sets the hub's finality for
+    /// messages to each spoke from hubChainConfig, then hands off ADMIN.
     function finalize(
         string memory dir,
+        TransitDeployLib.ChainConfig memory hubChainConfig,
         uint64[] memory spokeIds,
         TransitDeployLib.ChainConfig[] memory spokeConfigs
     )
@@ -61,6 +63,7 @@ contract FinalizeHub is Script {
             TransitDeployLib.setPeer(
                 hubChainDeployment.messagingAdapter, spokeIds[i], spokeConfigs[i], spokeAdapters[i]
             );
+            hubChainDeployment.messagingAdapter.setRequestedFinality(spokeIds[i], hubChainConfig.finality);
         }
         TransitDeployLib.handOffAdmin(hubChainDeployment, signer);
         vm.stopBroadcast();
