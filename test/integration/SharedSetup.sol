@@ -10,12 +10,11 @@ import { Turnstile } from "src/turnstile/Turnstile.sol";
 import { ITurnstile } from "src/interfaces/ITurnstile.sol";
 import { HubWarehouseConductor } from "src/conductor/HubWarehouseConductor.sol";
 import { UserConductor } from "src/conductor/UserConductor.sol";
-import { SwapConductor } from "src/conductor/SwapConductor.sol";
 import { SpotSwapConductor } from "src/conductor/SpotSwapConductor.sol";
 import { DelayedSettlementSwapConductor } from "src/conductor/DelayedSettlementSwapConductor.sol";
 import { TransitAddressLib } from "src/helpers/TransitAddressLib.sol";
-import { Roles } from "src/helpers/Roles.sol";
 import { CCIPMessagingAdapter } from "src/messaging/CCIPMessagingAdapter.sol";
+import { TransitDeployLib } from "script/base/TransitDeployLib.sol";
 import { IMessagingAdapter } from "src/interfaces/IMessagingAdapter.sol";
 import { IRouterClient } from "@chainlink/contracts-ccip/interfaces/IRouterClient.sol";
 import { Client } from "@chainlink/contracts-ccip/libraries/Client.sol";
@@ -27,6 +26,8 @@ abstract contract SharedSetup is Test {
     uint64 constant ARBITRUM_CHAIN_ID = 42_161;
     uint32 constant ADMIN_DELAY = 48 hours;
     uint64 constant MESSAGE_GAS = 500_000;
+    uint64 constant MESSAGE_GAS_LIMIT = 1_000_000;
+    bytes4 constant FINALITY = bytes4(uint32(15));
     address constant PREDICATE_FREEZE_MANAGER = 0x363c256D368277BBFaf6EaF65beE123a7AdbA464;
 
     address DEPLOYER = makeAddr("DEPLOYER");
@@ -50,193 +51,128 @@ abstract contract SharedSetup is Test {
     MockERC20 usdc;
     MockERC20 usdg;
 
+    TransitDeployLib.HubConfig hubConfig;
+    mapping(uint64 => TransitDeployLib.ChainConfig) chainConfig;
+    mapping(uint64 => uint64) ccipSelector;
     mapping(uint64 => AccessManager) spokeAccessManager;
     mapping(uint64 => Turnstile) spokeTurnstile;
     mapping(uint64 => CCIPMessagingAdapter) spokeMessagingAdapter;
     mapping(uint64 => MockERC20) spokeUsdg;
     mapping(address => uint64) chainIdOfAdapter;
 
+    /// @dev Deploys the hub and both spokes as the deploy scripts do: the hub first, then each spoke peered to it and
+    /// handed off, then the hub peered to the spokes and handed off (FinalizeHub). Each chain runs under its own
+    /// chainId in this one EVM.
     function setUp() public virtual {
-        vm.chainId(HUB_CHAIN_ID);
-        _deploy();
+        ccipSelector[HUB_CHAIN_ID] = 5_009_297_550_715_157_269;
+        ccipSelector[ROBINHOOD_CHAIN_ID] = 6_180_753_054_346_818_345;
+        ccipSelector[ARBITRUM_CHAIN_ID] = 4_949_039_107_694_359_620;
+        hubConfig =
+            TransitDeployLib.HubConfig(HUB_CHAIN_ID, PREDICATE_FREEZE_MANAGER, SURPLUS_RECIPIENT, PENALTY_RECIPIENT);
+
+        _deployHub();
         _deploySpoke(ROBINHOOD_CHAIN_ID);
         _deploySpoke(ARBITRUM_CHAIN_ID);
-        vm.startPrank(DEPLOYER);
-        _setFunctionRoles();
-        _grantRoles();
-        _wire();
-        _handOffAdmin(accessManager);
-        vm.stopPrank();
+        _finalizeHub();
+
         _approveVault();
         _mockCcipRouter();
         vm.recordLogs();
     }
 
-    function _deploy() internal {
+    function _deployHub() internal {
+        vm.chainId(HUB_CHAIN_ID);
         usdc = new MockERC20("USD Coin", "USDC", 6);
         usdg = new MockERC20("Global Dollar", "USDG", 6);
-        accessManager = new AccessManager(DEPLOYER);
-        address authority = address(accessManager);
-        addressFreezeList = new AddressFreezeList(authority);
-        depot = new Depot(authority, addressFreezeList);
-        turnstile = new Turnstile(authority, VAULT);
-        messagingAdapter = new CCIPMessagingAdapter(authority, address(turnstile), HUB_CHAIN_ID, CCIP_ROUTER);
-        chainIdOfAdapter[address(messagingAdapter)] = HUB_CHAIN_ID;
-        hubWarehouseConductor = new HubWarehouseConductor(authority, address(depot), address(turnstile));
-        userConductor = new UserConductor(address(depot), address(turnstile));
-        spotSwapConductor =
-            new SpotSwapConductor(authority, address(depot), _hubAccount(SURPLUS_RECIPIENT), address(turnstile));
-        delayedSettlementSwapConductor = new DelayedSettlementSwapConductor(
-            authority,
-            address(depot),
-            _hubAccount(SURPLUS_RECIPIENT),
-            _hubAccount(PENALTY_RECIPIENT),
-            address(turnstile)
-        );
-    }
-
-    function _setFunctionRoles() internal {
-        bytes4[] memory freezeSels = new bytes4[](4);
-        freezeSels[0] = AddressFreezeList.freeze.selector;
-        freezeSels[1] = AddressFreezeList.freezeAccounts.selector;
-        freezeSels[2] = AddressFreezeList.unfreeze.selector;
-        freezeSels[3] = AddressFreezeList.unfreezeAccounts.selector;
-        accessManager.setTargetFunctionRole(address(addressFreezeList), freezeSels, Roles.FREEZE_MANAGER);
-
-        _setPauseRoles(accessManager, address(depot));
-        _setPauseRoles(accessManager, address(turnstile));
-
-        bytes4[] memory depotConductorSels = new bytes4[](7);
-        depotConductorSels[0] = Depot.transferFrom.selector;
-        depotConductorSels[1] = Depot.transferAmong.selector;
-        depotConductorSels[2] = Depot.mint.selector;
-        depotConductorSels[3] = Depot.burn.selector;
-        depotConductorSels[4] = Depot.reserve.selector;
-        depotConductorSels[5] = Depot.release.selector;
-        depotConductorSels[6] = Depot.advanceEpoch.selector;
-        accessManager.setTargetFunctionRole(address(depot), depotConductorSels, Roles.CONDUCTOR);
-
-        _setFacilitateRole(accessManager, address(turnstile));
-
-        _setReceiveRole(accessManager, address(turnstile));
-
-        bytes4[] memory warehouseSels = new bytes4[](2);
-        warehouseSels[0] = HubWarehouseConductor.receiveDeposit.selector;
-        warehouseSels[1] = HubWarehouseConductor.executeWithdrawal.selector;
-        accessManager.setTargetFunctionRole(address(hubWarehouseConductor), warehouseSels, Roles.TURNSTILE);
-
-        bytes4[] memory spotSettleSels = new bytes4[](1);
-        spotSettleSels[0] = SpotSwapConductor.settle.selector;
-        accessManager.setTargetFunctionRole(address(spotSwapConductor), spotSettleSels, Roles.SOLVER);
-
-        bytes4[] memory delayedSettleSels = new bytes4[](1);
-        delayedSettleSels[0] = DelayedSettlementSwapConductor.settle.selector;
-        accessManager.setTargetFunctionRole(address(delayedSettlementSwapConductor), delayedSettleSels, Roles.SOLVER);
-    }
-
-    function _grantRoles() internal {
-        _grantPauseRoles(accessManager);
-        accessManager.grantRole(Roles.FREEZE_MANAGER, PREDICATE_FREEZE_MANAGER, 0);
-        accessManager.grantRole(Roles.SOLVER, SOLVER_ADDRESS, 0);
-        accessManager.grantRole(Roles.MESSAGING_ADAPTER, address(messagingAdapter), 0);
-        accessManager.grantRole(Roles.TURNSTILE, address(turnstile), 0);
-        accessManager.grantRole(Roles.CONDUCTOR, address(hubWarehouseConductor), 0);
-        accessManager.grantRole(Roles.CONDUCTOR, address(userConductor), 0);
-        accessManager.grantRole(Roles.CONDUCTOR, address(spotSwapConductor), 0);
-        accessManager.grantRole(Roles.CONDUCTOR, address(delayedSettlementSwapConductor), 0);
-    }
-
-    function _wire() internal {
-        turnstile.setMessagingAdapter(address(messagingAdapter));
-        _setPeer(messagingAdapter, ROBINHOOD_CHAIN_ID, address(spokeMessagingAdapter[ROBINHOOD_CHAIN_ID]));
-        _setPeer(messagingAdapter, ARBITRUM_CHAIN_ID, address(spokeMessagingAdapter[ARBITRUM_CHAIN_ID]));
-        turnstile.setHubWarehouseConductor(address(hubWarehouseConductor));
-
         address[] memory assets = new address[](2);
         assets[0] = address(usdc);
         assets[1] = address(usdg);
-        turnstile.setAssetWhitelisted(assets, true);
+        _setChainConfig(HUB_CHAIN_ID, assets);
 
-        bytes4[] memory warehouseSels = new bytes4[](1);
-        warehouseSels[0] = HubWarehouseConductor.requestWithdrawal.selector;
-        turnstile.setRoutable(address(hubWarehouseConductor), warehouseSels, true);
+        vm.startPrank(DEPLOYER);
+        (TransitDeployLib.ChainDeployment memory chainDeployment, TransitDeployLib.HubDeployment memory hubDeployment) =
+            TransitDeployLib.deployHub(chainConfig[HUB_CHAIN_ID], hubConfig, DEPLOYER);
+        vm.stopPrank();
 
-        bytes4[] memory userSels = new bytes4[](2);
-        userSels[0] = UserConductor.requestTransfer.selector;
-        userSels[1] = UserConductor.executeTransfer.selector;
-        turnstile.setRoutable(address(userConductor), userSels, true);
-
-        bytes4[] memory spotSels = new bytes4[](2);
-        spotSels[0] = SpotSwapConductor.preApprove.selector;
-        spotSels[1] = SwapConductor.requestOrderCancellation.selector;
-        turnstile.setRoutable(address(spotSwapConductor), spotSels, true);
-
-        bytes4[] memory delayedSels = new bytes4[](3);
-        delayedSels[0] = DelayedSettlementSwapConductor.preApprove.selector;
-        delayedSels[1] = SwapConductor.requestOrderCancellation.selector;
-        delayedSels[2] = DelayedSettlementSwapConductor.repay.selector;
-        turnstile.setRoutable(address(delayedSettlementSwapConductor), delayedSels, true);
+        accessManager = chainDeployment.accessManager;
+        turnstile = chainDeployment.turnstile;
+        messagingAdapter = chainDeployment.messagingAdapter;
+        chainIdOfAdapter[address(messagingAdapter)] = HUB_CHAIN_ID;
+        addressFreezeList = hubDeployment.addressFreezeList;
+        depot = hubDeployment.depot;
+        hubWarehouseConductor = hubDeployment.hubWarehouseConductor;
+        userConductor = hubDeployment.userConductor;
+        spotSwapConductor = hubDeployment.spotSwapConductor;
+        delayedSettlementSwapConductor = hubDeployment.delayedSettlementSwapConductor;
     }
 
     function _deploySpoke(uint64 spokeChainId) internal {
         MockERC20 token = new MockERC20("Global Dollar", "USDG", 6);
-        AccessManager manager = new AccessManager(DEPLOYER);
-        Turnstile spoke = new Turnstile(address(manager), VAULT);
-        CCIPMessagingAdapter adapter =
-            new CCIPMessagingAdapter(address(manager), address(spoke), HUB_CHAIN_ID, CCIP_ROUTER);
         spokeUsdg[spokeChainId] = token;
-        spokeAccessManager[spokeChainId] = manager;
-        spokeTurnstile[spokeChainId] = spoke;
-        spokeMessagingAdapter[spokeChainId] = adapter;
-        chainIdOfAdapter[address(adapter)] = spokeChainId;
+        _deploySpokeTurnstile(spokeChainId, token);
+    }
 
-        vm.startPrank(DEPLOYER);
-        _setPauseRoles(manager, address(spoke));
-        _setReceiveRole(manager, address(spoke));
-        _setFacilitateRole(manager, address(spoke));
-        _grantPauseRoles(manager);
-        manager.grantRole(Roles.SOLVER, SOLVER_ADDRESS, 0);
-        manager.grantRole(Roles.MESSAGING_ADAPTER, address(adapter), 0);
-        spoke.setMessagingAdapter(address(adapter));
-        _setPeer(adapter, HUB_CHAIN_ID, address(messagingAdapter));
+    function _deploySpokeTurnstile(uint64 spokeChainId, MockERC20 token) internal {
+        vm.chainId(spokeChainId);
         address[] memory assets = new address[](1);
         assets[0] = address(token);
-        spoke.setAssetWhitelisted(assets, true);
-        _handOffAdmin(manager);
+        _setChainConfig(spokeChainId, assets);
+
+        vm.startPrank(DEPLOYER);
+        TransitDeployLib.ChainDeployment memory chainDeployment = TransitDeployLib.deploySpoke(
+            chainConfig[spokeChainId], hubConfig, chainConfig[HUB_CHAIN_ID], address(messagingAdapter), DEPLOYER
+        );
+        TransitDeployLib.handOffAdmin(chainDeployment, DEPLOYER);
         vm.stopPrank();
 
+        spokeAccessManager[spokeChainId] = chainDeployment.accessManager;
+        spokeTurnstile[spokeChainId] = chainDeployment.turnstile;
+        spokeMessagingAdapter[spokeChainId] = chainDeployment.messagingAdapter;
+        chainIdOfAdapter[address(chainDeployment.messagingAdapter)] = spokeChainId;
+
         vm.prank(VAULT);
-        token.approve(address(spoke), type(uint256).max);
+        token.approve(address(chainDeployment.turnstile), type(uint256).max);
     }
 
-    function _handOffAdmin(AccessManager manager) internal {
-        manager.grantRole(Roles.ADMIN, ADMIN_MULTISIG, ADMIN_DELAY);
-        manager.renounceRole(Roles.ADMIN, DEPLOYER);
+    function _finalizeHub() internal {
+        vm.chainId(HUB_CHAIN_ID);
+        vm.startPrank(DEPLOYER);
+        TransitDeployLib.setPeer(
+            messagingAdapter,
+            ROBINHOOD_CHAIN_ID,
+            chainConfig[ROBINHOOD_CHAIN_ID],
+            address(spokeMessagingAdapter[ROBINHOOD_CHAIN_ID])
+        );
+        TransitDeployLib.setPeer(
+            messagingAdapter,
+            ARBITRUM_CHAIN_ID,
+            chainConfig[ARBITRUM_CHAIN_ID],
+            address(spokeMessagingAdapter[ARBITRUM_CHAIN_ID])
+        );
+        messagingAdapter.setRequestedFinality(ROBINHOOD_CHAIN_ID, FINALITY);
+        messagingAdapter.setRequestedFinality(ARBITRUM_CHAIN_ID, FINALITY);
+        TransitDeployLib.ChainDeployment memory hubChainDeployment;
+        hubChainDeployment.accessManager = accessManager;
+        hubChainDeployment.adminMultisig = ADMIN_MULTISIG;
+        hubChainDeployment.adminDelay = ADMIN_DELAY;
+        TransitDeployLib.handOffAdmin(hubChainDeployment, DEPLOYER);
+        vm.stopPrank();
     }
 
-    function _setPauseRoles(AccessManager manager, address target) internal {
-        bytes4[] memory sels = new bytes4[](1);
-        sels[0] = Turnstile.pause.selector;
-        manager.setTargetFunctionRole(target, sels, Roles.PAUSER);
-        sels[0] = Turnstile.unpause.selector;
-        manager.setTargetFunctionRole(target, sels, Roles.UNPAUSER);
-    }
-
-    function _setReceiveRole(AccessManager manager, address target) internal {
-        bytes4[] memory sels = new bytes4[](1);
-        sels[0] = Turnstile.handleReceivedMessage.selector;
-        manager.setTargetFunctionRole(target, sels, Roles.MESSAGING_ADAPTER);
-    }
-
-    function _setFacilitateRole(AccessManager manager, address target) internal {
-        bytes4[] memory sels = new bytes4[](1);
-        sels[0] = Turnstile.facilitate.selector;
-        manager.setTargetFunctionRole(target, sels, Roles.SOLVER);
-    }
-
-    function _grantPauseRoles(AccessManager manager) internal {
-        manager.grantRole(Roles.PAUSER, PAUSER_ADDRESS, 0);
-        manager.grantRole(Roles.UNPAUSER, ADMIN_MULTISIG, 0);
+    function _setChainConfig(uint64 chainId, address[] memory assets) internal {
+        chainConfig[chainId] = TransitDeployLib.ChainConfig(
+            ADMIN_MULTISIG,
+            ADMIN_DELAY,
+            VAULT,
+            CCIP_ROUTER,
+            ccipSelector[chainId],
+            MESSAGE_GAS_LIMIT,
+            0,
+            FINALITY,
+            PAUSER_ADDRESS,
+            SOLVER_ADDRESS,
+            assets
+        );
     }
 
     function _approveVault() internal {
@@ -244,10 +180,6 @@ abstract contract SharedSetup is Test {
         usdc.approve(address(turnstile), type(uint256).max);
         usdg.approve(address(turnstile), type(uint256).max);
         vm.stopPrank();
-    }
-
-    function _setPeer(CCIPMessagingAdapter adapter, uint64 peerChainId, address peerAdapter) internal {
-        adapter.setPeer(peerChainId, bytes32(uint256(uint160(peerAdapter))), peerChainId, 1_000_000, 0, true, true);
     }
 
     function _mockCcipRouter() internal {
@@ -278,7 +210,7 @@ abstract contract SharedSetup is Test {
             .ccipReceive(
                 Client.Any2EVMMessage({
                     messageId: keccak256(payload),
-                    sourceChainSelector: sourceChainId,
+                    sourceChainSelector: ccipSelector[sourceChainId],
                     sender: abi.encode(address(_adapterOf(sourceChainId))),
                     data: payload,
                     destTokenAmounts: new Client.EVMTokenAmount[](0)

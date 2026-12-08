@@ -494,6 +494,34 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _settle(orders, _signatures(orders), _pairedFills(_pairedFill(100, 50)));
     }
 
+    function test_settle_EmitsFilledEventWithBuyAmountLessFee() public {
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory a = _collateralizedOrderA();
+        a.sellAmount = 110;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(a, _orderB());
+        _seed(ACCOUNT_A, ASSET_A, 110);
+        _seed(ACCOUNT_B, ASSET_B, 50);
+        IDelayedSettlementSwapConductor.PairedFill memory fill = _pairedFill(110, 50);
+        fill.fees = [uint256(10), uint256(0)];
+        vm.expectEmit(address(conductor));
+        emit ISwapConductor.Filled(conductor.hashOrder(orders[1]), ACCOUNT_B, 50, 100);
+        _settle(orders, _signatures(orders), _pairedFills(fill));
+    }
+
+    function test_settle_EmitsFeeAppliedEventForEachOrder() public {
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory a = _collateralizedOrderA();
+        a.sellAmount = 110;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(a, _orderB());
+        _seed(ACCOUNT_A, ASSET_A, 110);
+        _seed(ACCOUNT_B, ASSET_B, 50);
+        IDelayedSettlementSwapConductor.PairedFill memory fill = _pairedFill(110, 50);
+        fill.fees = [uint256(10), uint256(0)];
+        vm.expectEmit(address(conductor));
+        emit IDelayedSettlementSwapConductor.FeeApplied(conductor.hashOrder(orders[0]), ACCOUNT_A, 0);
+        vm.expectEmit(address(conductor));
+        emit IDelayedSettlementSwapConductor.FeeApplied(conductor.hashOrder(orders[1]), ACCOUNT_B, 10);
+        _settle(orders, _signatures(orders), _pairedFills(fill));
+    }
+
     function test_settle_ReleasesFundsToReceiversIfNeitherOrderIsCollateralized() public {
         IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(_orderA(), _orderB());
         _seed(ACCOUNT_A, ASSET_A, 100);
@@ -696,6 +724,21 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _settleAt(epoch, orders, signatures, _pairedFills(fill));
     }
 
+    function test_settle_RevertIf_CollateralOfCollateralizedSideCoversWholeAmount() public {
+        uint256 epoch = depot.settlementEpoch();
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory a = _collateralizedOrderA();
+        a.sellAmount = 1;
+        a.buyAmount = 1;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder memory b = _orderB();
+        b.sellAmount = 1;
+        b.buyAmount = 1;
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders = _orders(a, b);
+        bytes32 orderHash = conductor.hashOrder(orders[0]);
+        bytes[] memory signatures = _signatures(orders);
+        vm.expectRevert(abi.encodeWithSelector(IDelayedSettlementSwapConductor.ZeroDebt.selector, orderHash));
+        _settleAt(epoch, orders, signatures, _pairedFills(_pairedFill(1, 1)));
+    }
+
     function test_settle_RevertIf_OrderIsNotFullyFilledAndNotPartiallyFillable() public {
         uint256 epoch = depot.settlementEpoch();
         IDelayedSettlementSwapConductor.DelayedSettlementOrder memory b = _orderB();
@@ -838,6 +881,17 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _assertEscrowDeleted(escrowId);
     }
 
+    function test_repay_RefundsBothLegsIfCounterpartyOwnerIsFrozen() public {
+        uint256 escrowId = _escrowed();
+        _freeze(ownerB);
+        vm.prank(ownerA);
+        conductor.repay(escrowId, 0);
+        assertEq(depot.balanceOf(ACCOUNT_A, ASSET_A), 100, "leg 0 not refunded");
+        assertEq(depot.balanceOf(ACCOUNT_B, ASSET_B), 50, "leg 1 not refunded");
+        assertEq(depot.balanceOf(RECEIVER_B, ASSET_A), 0, "counterparty receiver paid");
+        assertEq(depot.balanceOf(RECEIVER_A, ASSET_B), 0, "receiver paid");
+    }
+
     function test_repay_EmitsRepaidEvent() public {
         uint256 escrowId = _escrowed();
         vm.expectEmit(address(conductor));
@@ -850,6 +904,15 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         uint256 escrowId = _escrowed();
         vm.expectEmit(address(conductor));
         emit IDelayedSettlementSwapConductor.Released(escrowId);
+        vm.prank(ownerA);
+        conductor.repay(escrowId, 0);
+    }
+
+    function test_repay_EmitsRefundedEventIfCounterpartyOwnerIsFrozen() public {
+        uint256 escrowId = _escrowed();
+        _freeze(ownerB);
+        vm.expectEmit(address(conductor));
+        emit IDelayedSettlementSwapConductor.Refunded(escrowId);
         vm.prank(ownerA);
         conductor.repay(escrowId, 0);
     }
