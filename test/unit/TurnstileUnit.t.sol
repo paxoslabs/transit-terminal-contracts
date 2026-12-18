@@ -1326,13 +1326,13 @@ contract TurnstileUnitTest is Test {
         actions[1] = _action(ITurnstile.ActionType.Withdrawal, abi.encode(w), 0, 200_000);
         actions[2] = _action(ITurnstile.ActionType.Generic, abi.encode(g), 0, 300_000);
 
+        // Quoted from an address that owns neither action: the quoted body carries each action's owner.
+        vm.prank(makeAddr("quoter"));
         uint256[] memory fees = turnstile.quote(actions);
 
         assertEq(
             fees[0],
-            adapter.quote(
-                REMOTE_CHAIN, 100_000, abi.encode(ITurnstile.ActionType.Deposit, _depositBody(d, address(this)))
-            ),
+            adapter.quote(REMOTE_CHAIN, 100_000, abi.encode(ITurnstile.ActionType.Deposit, _depositBody(d, d.owner))),
             "deposit quote wrong"
         );
         assertEq(
@@ -1344,9 +1344,7 @@ contract TurnstileUnitTest is Test {
         );
         assertEq(
             fees[2],
-            adapter.quote(
-                REMOTE_CHAIN, 300_000, abi.encode(ITurnstile.ActionType.Generic, _genericBody(g, address(this)))
-            ),
+            adapter.quote(REMOTE_CHAIN, 300_000, abi.encode(ITurnstile.ActionType.Generic, _genericBody(g, g.owner))),
             "generic quote wrong"
         );
     }

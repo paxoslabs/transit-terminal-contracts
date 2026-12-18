@@ -209,7 +209,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                         DepositMessage({
                             asset: action.asset,
                             amount: action.amount,
-                            fromAccountId: TransitAddressLib.formatTransitAddress(uint64(block.chainid), msg.sender),
+                            fromAccountId: TransitAddressLib.formatTransitAddress(uint64(block.chainid), action.owner),
                             toAccountId: TransitAddressLib.formatTransitAddress(action.toChainId, action.to),
                             facilitationFee: action.facilitationFee,
                             feeReceiverAccountId: TransitAddressLib.formatTransitAddress(
@@ -242,7 +242,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                     ActionType.Generic,
                     abi.encode(
                         GenericMessage({
-                            sender: msg.sender,
+                            sender: action.owner,
                             target: action.target,
                             data: action.data,
                             deadline: action.deadline,
