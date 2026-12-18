@@ -27,11 +27,33 @@ contract CCIPFinalityTest is Test {
         );
         bytes memory payload = abi.encode(uint8(0), bytes(""));
 
-        uint256 fee = adapter.quote(ARBITRUM_CHAIN_ID, MESSAGE_GAS, payload);
+        uint256 fee = adapter.quote(ARBITRUM_CHAIN_ID, MESSAGE_GAS, false, payload);
         vm.deal(address(this), fee);
-        bytes32 messageId = adapter.send{ value: fee }(ARBITRUM_CHAIN_ID, MESSAGE_GAS, payload);
+        bytes32 messageId = adapter.send{ value: fee }(ARBITRUM_CHAIN_ID, MESSAGE_GAS, false, payload);
 
         assertTrue(messageId != bytes32(0), "live router accepts the adapter message");
+    }
+
+    function testForkLiveRouterAcceptsAdapterMessageWithoutExecutor() public {
+        string memory rpc = vm.envOr("ETH_RPC", string(""));
+        if (bytes(rpc).length == 0) vm.skip(true);
+        vm.createSelectFork(rpc);
+
+        AccessManager accessManager = new AccessManager(address(this));
+        CCIPMessagingAdapter adapter =
+            new CCIPMessagingAdapter(address(accessManager), address(this), 1, ETH_CCIP_ROUTER);
+        adapter.setPeer(
+            ARBITRUM_CHAIN_ID, bytes32(uint256(uint160(makeAddr("peer")))), ARBITRUM_SELECTOR, 1_000_000, 0, true, true
+        );
+        bytes memory payload = abi.encode(uint8(0), bytes(""));
+
+        uint256 feeWithExecutor = adapter.quote(ARBITRUM_CHAIN_ID, MESSAGE_GAS, false, payload);
+        uint256 fee = adapter.quote(ARBITRUM_CHAIN_ID, MESSAGE_GAS, true, payload);
+        assertLt(fee, feeWithExecutor, "fee without executor not below fee with executor");
+
+        vm.deal(address(this), fee);
+        bytes32 messageId = adapter.send{ value: fee }(ARBITRUM_CHAIN_ID, MESSAGE_GAS, true, payload);
+        assertTrue(messageId != bytes32(0), "live router accepts the message without executor");
     }
 
 }

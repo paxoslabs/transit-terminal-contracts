@@ -9,6 +9,7 @@ contract MessagingAdapterHarness is MessagingAdapter {
     uint256 public sendCount;
     uint64 public lastChainId;
     uint64 public lastGasLimit;
+    bool public lastNoExecutionAddress;
     bytes32 public lastPeer;
     bytes public lastPayload;
     uint256 public lastValue;
@@ -28,6 +29,7 @@ contract MessagingAdapterHarness is MessagingAdapter {
     function _send(
         uint64 chainId,
         uint64 gasLimit,
+        bool noExecutionAddress,
         PeerConfig memory peer,
         bytes calldata payload
     )
@@ -38,6 +40,7 @@ contract MessagingAdapterHarness is MessagingAdapter {
         sendCount++;
         lastChainId = chainId;
         lastGasLimit = gasLimit;
+        lastNoExecutionAddress = noExecutionAddress;
         lastPeer = peer.peer;
         lastPayload = payload;
         lastValue = msg.value;
@@ -47,6 +50,7 @@ contract MessagingAdapterHarness is MessagingAdapter {
     function _quote(
         uint64 chainId,
         uint64 gasLimit,
+        bool noExecutionAddress,
         PeerConfig memory peer,
         bytes calldata payload
     )
@@ -55,7 +59,7 @@ contract MessagingAdapterHarness is MessagingAdapter {
         override
         returns (uint256 bridgeFee)
     {
-        return uint256(keccak256(abi.encode(chainId, gasLimit, peer.peer, payload))) >> 128;
+        return uint256(keccak256(abi.encode(chainId, gasLimit, noExecutionAddress, peer.peer, payload))) >> 128;
     }
 
 }

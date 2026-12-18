@@ -92,7 +92,12 @@ abstract contract MessagingAdapter is AccessManaged, IMessagingAdapter {
     }
 
     /// @inheritdoc IMessagingAdapter
-    function send(uint64 chainId, uint64 gasLimit, bytes calldata payload)
+    function send(
+        uint64 chainId,
+        uint64 gasLimit,
+        bool noExecutionAddress,
+        bytes calldata payload
+    )
         external
         payable
         returns (bytes32 messageId)
@@ -100,21 +105,31 @@ abstract contract MessagingAdapter is AccessManaged, IMessagingAdapter {
         if (msg.sender != LOCAL_TURNSTILE) revert OnlyLocalTurnstile();
 
         PeerConfig memory peer = _validateOutboundAndGetPeer(chainId, gasLimit);
-        messageId = _send(chainId, gasLimit, peer, payload);
+        messageId = _send(chainId, gasLimit, noExecutionAddress, peer, payload);
 
         emit MessageSent(chainId, messageId, payload);
     }
 
     /// @inheritdoc IMessagingAdapter
-    function quote(uint64 chainId, uint64 gasLimit, bytes calldata payload) external view returns (uint256 bridgeFee) {
+    function quote(
+        uint64 chainId,
+        uint64 gasLimit,
+        bool noExecutionAddress,
+        bytes calldata payload
+    )
+        external
+        view
+        returns (uint256 bridgeFee)
+    {
         PeerConfig memory peer = _validateOutboundAndGetPeer(chainId, gasLimit);
-        bridgeFee = _quote(chainId, gasLimit, peer, payload);
+        bridgeFee = _quote(chainId, gasLimit, noExecutionAddress, peer, payload);
     }
 
     /// @dev Bridge-specific send, called by send after the peer and gas checks. msg.value is the bridge fee.
     function _send(
         uint64 chainId,
         uint64 gasLimit,
+        bool noExecutionAddress,
         PeerConfig memory peer,
         bytes calldata payload
     )
@@ -126,6 +141,7 @@ abstract contract MessagingAdapter is AccessManaged, IMessagingAdapter {
     function _quote(
         uint64 chainId,
         uint64 gasLimit,
+        bool noExecutionAddress,
         PeerConfig memory peer,
         bytes calldata payload
     )

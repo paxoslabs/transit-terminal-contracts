@@ -7,7 +7,7 @@ import { IAccessManaged } from "@openzeppelin/contracts/access/manager/IAccessMa
 import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
 import { SafeTransferLib } from "solady/utils/SafeTransferLib.sol";
 import { Turnstile } from "src/turnstile/Turnstile.sol";
-import { FACILITATED_FLAG } from "src/conductor/ConductorGatedByTurnstile.sol";
+import { FACILITATED_FLAG } from "src/conductor/Conductor.sol";
 import { ITurnstile } from "src/interfaces/ITurnstile.sol";
 import { AccessManager } from "@openzeppelin/contracts/access/manager/AccessManager.sol";
 import { Roles } from "src/helpers/Roles.sol";
@@ -204,7 +204,9 @@ contract TurnstileUnitTest is Test {
         pure
         returns (ITurnstile.Action memory)
     {
-        return ITurnstile.Action({ actionType: actionType, data: data, bridgeFee: bridgeFee, messageGas: messageGas });
+        return ITurnstile.Action({
+            actionType: actionType, data: data, bridgeFee: bridgeFee, messageGas: messageGas, noExecutionAddress: false
+        });
     }
 
     function _depositAction(ITurnstile.DepositAction memory a) internal pure returns (ITurnstile.Action memory) {
@@ -941,6 +943,14 @@ contract TurnstileUnitTest is Test {
         );
     }
 
+    function test_dispatch_Generic_ForwardsNoExecutionAddressToMessagingAdapter() public {
+        adapter.setHubChainId(REMOTE_CHAIN);
+        ITurnstile.Action memory action = _genericAction(_genericAction());
+        action.noExecutionAddress = true;
+        _dispatch(_actions(action), 0);
+        assertTrue(adapter.lastNoExecutionAddress(), "noExecutionAddress not forwarded");
+    }
+
     function test_dispatch_Generic_UsesGenericActionHashAsMessageSalt() public {
         adapter.setHubChainId(REMOTE_CHAIN);
         ITurnstile.GenericAction memory a = _genericAction();
@@ -1020,6 +1030,16 @@ contract TurnstileUnitTest is Test {
         ITurnstile.Action[] memory actions = _actions(_genericAction(a));
         vm.expectRevert(ITurnstile.Expired.selector);
         _dispatch(actions, 0);
+    }
+
+    function test_dispatch_Generic_RevertIf_DeadlineHasPassedOnSpokeChain() public {
+        adapter.setHubChainId(REMOTE_CHAIN);
+        vm.warp(1000);
+        ITurnstile.GenericAction memory a = _genericAction();
+        a.deadline = block.timestamp - 1;
+        ITurnstile.Action[] memory actions = _actions(_action(ITurnstile.ActionType.Generic, abi.encode(a), 5, 0));
+        vm.expectRevert(ITurnstile.Expired.selector);
+        _dispatch(actions, 5);
     }
 
     function test_dispatch_Generic_RevertIf_TargetAndSelectorAreNotWhitelistedOnHubChain() public {
@@ -1326,28 +1346,48 @@ contract TurnstileUnitTest is Test {
         actions[1] = _action(ITurnstile.ActionType.Withdrawal, abi.encode(w), 0, 200_000);
         actions[2] = _action(ITurnstile.ActionType.Generic, abi.encode(g), 0, 300_000);
 
+        // Quoted from an address that owns neither action: the quoted body carries each action's owner.
+        vm.prank(makeAddr("quoter"));
         uint256[] memory fees = turnstile.quote(actions);
 
         assertEq(
             fees[0],
             adapter.quote(
-                REMOTE_CHAIN, 100_000, abi.encode(ITurnstile.ActionType.Deposit, _depositBody(d, address(this)))
+                REMOTE_CHAIN, 100_000, false, abi.encode(ITurnstile.ActionType.Deposit, _depositBody(d, d.owner))
             ),
             "deposit quote wrong"
         );
         assertEq(
             fees[1],
             adapter.quote(
-                REMOTE_CHAIN, 200_000, abi.encode(ITurnstile.ActionType.Withdrawal, _withdrawalBody(w, w.amount))
+                REMOTE_CHAIN, 200_000, false, abi.encode(ITurnstile.ActionType.Withdrawal, _withdrawalBody(w, w.amount))
             ),
             "withdrawal quote wrong"
         );
         assertEq(
             fees[2],
             adapter.quote(
-                REMOTE_CHAIN, 300_000, abi.encode(ITurnstile.ActionType.Generic, _genericBody(g, address(this)))
+                REMOTE_CHAIN, 300_000, false, abi.encode(ITurnstile.ActionType.Generic, _genericBody(g, g.owner))
             ),
             "generic quote wrong"
+        );
+    }
+
+    function test_quote_ForwardsNoExecutionAddressToMessagingAdapter() public {
+        adapter.setHubChainId(REMOTE_CHAIN);
+        ITurnstile.GenericAction memory g = _genericAction();
+        ITurnstile.Action memory action = _genericAction(g);
+        action.noExecutionAddress = true;
+        uint256[] memory fees = turnstile.quote(_actions(action));
+        assertEq(
+            fees[0],
+            adapter.quote(
+                REMOTE_CHAIN,
+                action.messageGas,
+                true,
+                abi.encode(ITurnstile.ActionType.Generic, _genericBody(g, g.owner))
+            ),
+            "quote not for noExecutionAddress"
         );
     }
 
