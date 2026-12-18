@@ -26,6 +26,7 @@ contract MockMessagingAdapter {
     uint256 public sendCount;
     uint64 public lastChainId;
     uint64 public lastGasLimit;
+    bool public lastNoExecutionAddress;
     bytes public lastPayload;
     uint256 public lastValue;
 
@@ -37,14 +38,33 @@ contract MockMessagingAdapter {
         HUB_CHAIN_ID = hubChainId;
     }
 
-    function quote(uint64 chainId, uint64 gasLimit, bytes calldata payload) external pure returns (uint256) {
-        return uint256(keccak256(abi.encode(chainId, gasLimit, payload))) >> 128;
+    function quote(
+        uint64 chainId,
+        uint64 gasLimit,
+        bool noExecutionAddress,
+        bytes calldata payload
+    )
+        external
+        pure
+        returns (uint256)
+    {
+        return uint256(keccak256(abi.encode(chainId, gasLimit, noExecutionAddress, payload))) >> 128;
     }
 
-    function send(uint64 chainId, uint64 gasLimit, bytes calldata payload) external payable returns (bytes32) {
+    function send(
+        uint64 chainId,
+        uint64 gasLimit,
+        bool noExecutionAddress,
+        bytes calldata payload
+    )
+        external
+        payable
+        returns (bytes32)
+    {
         sendCount++;
         lastChainId = chainId;
         lastGasLimit = gasLimit;
+        lastNoExecutionAddress = noExecutionAddress;
         lastPayload = payload;
         lastValue = msg.value;
         return keccak256(abi.encode(sendCount));
