@@ -1071,9 +1071,10 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _facilitatedExecuteRepay(escrowId, 0, ACCOUNT_A);
     }
 
-    function test_executeRepay_RevertIf_EscrowDoesNotExist() public {
-        vm.expectRevert(IDelayedSettlementSwapConductor.NothingOwed.selector);
+    function test_executeRepay_SkipsEscrowThatDoesNotExist() public {
+        _seed(ACCOUNT_A, ASSET_A, 100);
         _facilitatedExecuteRepay(999, 0, ACCOUNT_A);
+        assertEq(depot.balanceOf(ACCOUNT_A, ASSET_A), 100, "balance moved");
     }
 
     function test_executeRepay_RevertIf_SenderIsNotLegOwner() public {
@@ -1089,10 +1090,24 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _facilitatedExecuteRepay(escrowId, 0, ACCOUNT_A);
     }
 
-    function test_executeRepay_RevertIf_LegHasNothingOwed() public {
+    function test_executeRepay_SkipsLegWithNothingOwed() public {
         uint256 escrowId = _escrowed();
-        vm.expectRevert(IDelayedSettlementSwapConductor.NothingOwed.selector);
+        vm.recordLogs();
         _facilitatedExecuteRepay(escrowId, 1, ACCOUNT_B);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; i++) {
+            assertTrue(logs[i].topics[0] != IDelayedSettlementSwapConductor.Repaid.selector, "Repaid emitted");
+        }
+        assertTrue(conductor.escrowDeadline(escrowId) != 0, "escrow released");
+    }
+
+    function test_executeRepay_SkipsLegAlreadyRepaid() public {
+        uint256 escrowId = _escrowedBothCollateralized();
+        _effectiveRepayRequest(escrowId);
+        conductor.executeRepay(_uints(escrowId, escrowId), _uints(0, 0));
+        (,,,, uint256 debt,,) = conductor.escrowLegs(escrowId, 0);
+        assertEq(debt, 0, "debt not zeroed");
+        assertEq(depot.balanceOf(CONDUCTOR_ACCOUNT, ASSET_A), 100, "debt amount not transferred once");
     }
 
     function test_executeRepay_RevertIf_SideIsOutOfBounds() public {
@@ -1155,8 +1170,8 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_executeRepay_RevertIf_AnyGivenLegReverts() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _effectiveRepayRequest(escrowId);
-        vm.expectRevert(IDelayedSettlementSwapConductor.NothingOwed.selector);
-        conductor.executeRepay(_uints(escrowId, escrowId), _uints(0, 0));
+        vm.expectRevert(IRequestConductor.NotEffective.selector);
+        conductor.executeRepay(_uints(escrowId, escrowId), _uints(0, 1));
     }
 
     function test_reclaim_ReturnsAmountToPaidLegAccount() public {

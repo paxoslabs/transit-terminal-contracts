@@ -95,8 +95,8 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
     function _executeRepay(uint256 escrowId, uint256 side) internal {
         Leg storage leg = escrowLegs[escrowId][side];
         uint256 amount = leg.debt;
-        // Guards the facilitated path, which skips requestRepay, against a zero repay and a false Repaid event
-        if (amount == 0) revert NothingOwed();
+        // Skips a leg already paid or a closed escrow, so a batch survives a front-run execution of one of its legs
+        if (amount == 0) return;
         bytes32 requestId = repayRequestId(escrowId, side);
         if (requestEffectiveAtEpoch[leg.accountId][requestId] == 0 && block.timestamp > escrowDeadline[escrowId]) {
             revert SettlementPeriodOver();

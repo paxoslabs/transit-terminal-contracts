@@ -186,7 +186,8 @@ interface IDelayedSettlementSwapConductor is ISwapConductor, IRequestConductor {
     function requestRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external;
 
     /// @notice Repay legs of escrows in full. Releases each escrow once both its sides are paid. Anyone may execute an
-    /// effective repay request; a facilitated owner may repay without a request before the escrow deadline.
+    /// effective repay request; a facilitated owner may repay without a request before the escrow deadline. Legs with
+    /// nothing owed are skipped.
     /// @param escrowIds Escrow id per leg.
     /// @param sides Side to repay per leg (0 or 1).
     function executeRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external;
