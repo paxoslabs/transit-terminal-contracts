@@ -66,7 +66,15 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
     }
 
     /// @inheritdoc IDelayedSettlementSwapConductor
-    function requestRepay(uint256 escrowId, uint256 side) external {
+    function requestRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external {
+        if (escrowIds.length != sides.length) revert LengthMismatch();
+        for (uint256 i; i < escrowIds.length; i++) {
+            _requestRepay(escrowIds[i], sides[i]);
+        }
+    }
+
+    /// @dev internal function used in requestRepay loop
+    function _requestRepay(uint256 escrowId, uint256 side) internal {
         if (block.timestamp > escrowDeadline[escrowId]) revert SettlementPeriodOver();
         Leg storage leg = escrowLegs[escrowId][side];
         uint256 amount = leg.debt;
@@ -76,7 +84,15 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
     }
 
     /// @inheritdoc IDelayedSettlementSwapConductor
-    function executeRepay(uint256 escrowId, uint256 side) external {
+    function executeRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external {
+        if (escrowIds.length != sides.length) revert LengthMismatch();
+        for (uint256 i; i < escrowIds.length; i++) {
+            _executeRepay(escrowIds[i], sides[i]);
+        }
+    }
+
+    /// @dev internal function used in executeRepay loop
+    function _executeRepay(uint256 escrowId, uint256 side) internal {
         Leg storage leg = escrowLegs[escrowId][side];
         uint256 amount = leg.debt;
         // Guards the facilitated path, which skips requestRepay, against a zero repay and a false Repaid event

@@ -180,16 +180,16 @@ interface IDelayedSettlementSwapConductor is ISwapConductor, IRequestConductor {
     /// @param order Order to approve; the sender must be its owner.
     function preApprove(DelayedSettlementOrder calldata order) external;
 
-    /// @notice Request to repay a leg of an escrow in full, reserving its debt from the next epoch.
-    /// @param escrowId Escrow id.
-    /// @param side Side to repay (0 or 1); the sender must own it.
-    function requestRepay(uint256 escrowId, uint256 side) external;
+    /// @notice Request to repay legs of escrows in full, reserving each debt from the next epoch.
+    /// @param escrowIds Escrow id per leg.
+    /// @param sides Side to repay per leg (0 or 1); the sender must own each.
+    function requestRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external;
 
-    /// @notice Repay a leg of an escrow in full. Releases the escrow once both sides are paid. Anyone may execute an
+    /// @notice Repay legs of escrows in full. Releases each escrow once both its sides are paid. Anyone may execute an
     /// effective repay request; a facilitated owner may repay without a request before the escrow deadline.
-    /// @param escrowId Escrow id.
-    /// @param side Side to repay (0 or 1).
-    function executeRepay(uint256 escrowId, uint256 side) external;
+    /// @param escrowIds Escrow id per leg.
+    /// @param sides Side to repay per leg (0 or 1).
+    function executeRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external;
 
     /// @notice Unwind escrows whose settlement period ended without full repayment. Effective repay requests are
     /// executed first when their account can pay; escrows with a repay request not yet effective are skipped.

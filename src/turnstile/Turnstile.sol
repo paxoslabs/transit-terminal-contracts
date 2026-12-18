@@ -204,12 +204,13 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                 bridgeFees[i] = _quote(
                     IMessagingAdapter(messagingAdapter).HUB_CHAIN_ID(),
                     actions[i].messageGas,
+                    actions[i].noExecutionAddress,
                     ActionType.Deposit,
                     abi.encode(
                         DepositMessage({
                             asset: action.asset,
                             amount: action.amount,
-                            fromAccountId: TransitAddressLib.formatTransitAddress(uint64(block.chainid), msg.sender),
+                            fromAccountId: TransitAddressLib.formatTransitAddress(uint64(block.chainid), action.owner),
                             toAccountId: TransitAddressLib.formatTransitAddress(action.toChainId, action.to),
                             facilitationFee: action.facilitationFee,
                             feeReceiverAccountId: TransitAddressLib.formatTransitAddress(
@@ -224,6 +225,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                 bridgeFees[i] = _quote(
                     action.assetChainId,
                     actions[i].messageGas,
+                    actions[i].noExecutionAddress,
                     ActionType.Withdrawal,
                     abi.encode(
                         WithdrawalMessage({
@@ -239,10 +241,11 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                 bridgeFees[i] = _quote(
                     IMessagingAdapter(messagingAdapter).HUB_CHAIN_ID(),
                     actions[i].messageGas,
+                    actions[i].noExecutionAddress,
                     ActionType.Generic,
                     abi.encode(
                         GenericMessage({
-                            sender: msg.sender,
+                            sender: action.owner,
                             target: action.target,
                             data: action.data,
                             deadline: action.deadline,
@@ -259,7 +262,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     /// @inheritdoc IMessagingReceiver
     function handleReceivedMessage(uint64 chainId, bytes calldata payload) external restricted {
         (ActionType actionType, bytes memory body) = abi.decode(payload, (ActionType, bytes));
-        _handleMessage(chainId, uint64(block.chainid), 0, actionType, body, 0, false);
+        _handleMessage(chainId, uint64(block.chainid), 0, false, actionType, body, 0, false);
     }
 
     function _dispatch(
@@ -304,7 +307,14 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         }
         if (body.length != 0) {
             messageHash = _handleMessage(
-                uint64(block.chainid), chainId, action.messageGas, actionType, body, action.bridgeFee, facilitated
+                uint64(block.chainid),
+                chainId,
+                action.messageGas,
+                action.noExecutionAddress,
+                actionType,
+                body,
+                action.bridgeFee,
+                facilitated
             );
         } else if (action.bridgeFee != 0) {
             // Only a withdrawal returns an empty body: executeWithdrawal returned 0 because the action expired, or the
@@ -414,6 +424,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         address sender = facilitated ? ECDSA.recover(actionHash, signature) : msg.sender;
         if (action.ownerChainId != block.chainid || sender != action.owner) revert NotOwner();
         _requireDependency(action.dependsOn);
+        if (block.timestamp > action.deadline) revert Expired();
         chainId = IMessagingAdapter(messagingAdapter).HUB_CHAIN_ID();
         body = abi.encode(
             GenericMessage({
@@ -433,6 +444,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         uint64 sourceChainId,
         uint64 destinationChainId,
         uint64 messageGas,
+        bool noExecutionAddress,
         ActionType actionType,
         bytes memory body,
         uint256 bridgeFee,
@@ -454,7 +466,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         } else {
             // Cross-chain messages are encoded and forwarded to the MessagingAdapter.
             IMessagingAdapter(messagingAdapter).send{ value: bridgeFee }(
-                destinationChainId, messageGas, abi.encode(actionType, body)
+                destinationChainId, messageGas, noExecutionAddress, abi.encode(actionType, body)
             );
         }
     }
@@ -462,6 +474,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     function _quote(
         uint64 chainId,
         uint64 messageGas,
+        bool noExecutionAddress,
         ActionType actionType,
         bytes memory body
     )
@@ -470,7 +483,8 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         returns (uint256)
     {
         if (chainId == block.chainid) return 0;
-        return IMessagingAdapter(messagingAdapter).quote(chainId, messageGas, abi.encode(actionType, body));
+        return IMessagingAdapter(messagingAdapter)
+            .quote(chainId, messageGas, noExecutionAddress, abi.encode(actionType, body));
     }
 
     /// @notice Atempt to execute a message on the local chain.

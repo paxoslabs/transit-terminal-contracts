@@ -295,7 +295,11 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     }
 
     function _facilitatedExecuteRepay(uint256 escrowId, uint256 side, bytes28 accountId) internal {
-        _relay(abi.encodeCall(IDelayedSettlementSwapConductor.executeRepay, (escrowId, side)), accountId, true);
+        _relay(
+            abi.encodeCall(IDelayedSettlementSwapConductor.executeRepay, (_uints(escrowId), _uints(side))),
+            accountId,
+            true
+        );
     }
 
     function _advanceEpoch() internal {
@@ -306,8 +310,30 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     /// @dev Requests repayment of leg 0 by ownerA and advances the epoch so the request is effective.
     function _effectiveRepayRequest(uint256 escrowId) internal {
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         _advanceEpoch();
+    }
+
+    function _uints(uint256 a) internal pure returns (uint256[] memory values) {
+        values = new uint256[](1);
+        values[0] = a;
+    }
+
+    function _uints(uint256 a, uint256 b) internal pure returns (uint256[] memory values) {
+        values = new uint256[](2);
+        values[0] = a;
+        values[1] = b;
+    }
+
+    /// @dev Settles the collateralized pair as two half fills (amounts 50/25 each) and returns both escrow ids.
+    function _escrowedTwiceBothCollateralized() internal returns (uint256 first, uint256 second) {
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders =
+            _orders(_collateralizedOrderA(), _orderBCollateralized());
+        _seed(ACCOUNT_A, ASSET_A, 100);
+        _seed(ACCOUNT_B, ASSET_B, 50);
+        first = conductor.escrowCount() + 1;
+        second = first + 1;
+        _settle(orders, _signatures(orders), _pairedFills(_pairedFill(50, 25), _pairedFill(50, 25)));
     }
 
     function _assertEscrowDeleted(uint256 escrowId) internal view {
@@ -831,7 +857,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_requestRepay_ReservesDebtFromNextEpoch() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         assertEq(depot.freeBalanceOf(ACCOUNT_A, ASSET_A), 99, "debt reserved in current epoch");
         _advanceEpoch();
         assertEq(depot.freeBalanceOf(ACCOUNT_A, ASSET_A), 0, "debt not reserved from next epoch");
@@ -840,7 +866,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_requestRepay_SetsRequestEffectiveAtEpochToNextEpoch() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         assertEq(
             conductor.requestEffectiveAtEpoch(ACCOUNT_A, conductor.repayRequestId(escrowId, 0)),
             depot.settlementEpoch() + 1,
@@ -853,7 +879,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.expectEmit(address(conductor));
         emit IRequestConductor.Requested(ACCOUNT_A, conductor.repayRequestId(escrowId, 0), depot.settlementEpoch() + 1);
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
     }
 
     function test_requestRepay_RevertIf_EscrowDeadlineHasPassed() public {
@@ -861,37 +887,37 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         vm.expectRevert(IDelayedSettlementSwapConductor.SettlementPeriodOver.selector);
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
     }
 
     function test_requestRepay_RevertIf_SenderIsNotLegOwner() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.expectRevert(IConductor.NotOwner.selector);
         vm.prank(stranger);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
     }
 
     function test_requestRepay_RevertIf_LegHasNothingOwed() public {
         uint256 escrowId = _escrowed();
         vm.expectRevert(IDelayedSettlementSwapConductor.NothingOwed.selector);
         vm.prank(ownerB);
-        conductor.requestRepay(escrowId, 1);
+        conductor.requestRepay(_uints(escrowId), _uints(1));
     }
 
     function test_requestRepay_RevertIf_RepayIsAlreadyRequested() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         vm.expectRevert(IRequestConductor.RequestReplay.selector);
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
     }
 
     function test_executeRepay_RepaysEffectiveRequestForAnyCaller() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _effectiveRepayRequest(escrowId);
         vm.prank(stranger);
-        conductor.executeRepay(escrowId, 0);
+        conductor.executeRepay(_uints(escrowId), _uints(0));
         (,,,, uint256 debt,,) = conductor.escrowLegs(escrowId, 0);
         assertEq(debt, 0, "debt not zeroed");
         assertEq(depot.balanceOf(CONDUCTOR_ACCOUNT, ASSET_A), 100, "debt amount not transferred");
@@ -901,7 +927,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         uint256 escrowId = _escrowedBothCollateralized();
         _effectiveRepayRequest(escrowId);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
-        conductor.executeRepay(escrowId, 0);
+        conductor.executeRepay(_uints(escrowId), _uints(0));
         (,,,, uint256 debt,,) = conductor.escrowLegs(escrowId, 0);
         assertEq(debt, 0, "debt not zeroed after deadline");
     }
@@ -910,14 +936,14 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         uint256 escrowId = _escrowedBothCollateralized();
         _seed(ACCOUNT_A, ASSET_A, 10);
         _effectiveRepayRequest(escrowId);
-        conductor.executeRepay(escrowId, 0);
+        conductor.executeRepay(_uints(escrowId), _uints(0));
         assertEq(depot.freeBalanceOf(ACCOUNT_A, ASSET_A), 10, "reservation not released");
     }
 
     function test_executeRepay_ConsumesRepayRequest() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _effectiveRepayRequest(escrowId);
-        conductor.executeRepay(escrowId, 0);
+        conductor.executeRepay(_uints(escrowId), _uints(0));
         assertEq(
             conductor.requestEffectiveAtEpoch(ACCOUNT_A, conductor.repayRequestId(escrowId, 0)),
             conductor.EXECUTED(),
@@ -928,16 +954,16 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_executeRepay_RevertIf_RequestIsNotEffective() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         vm.expectRevert(IRequestConductor.NotEffective.selector);
-        conductor.executeRepay(escrowId, 0);
+        conductor.executeRepay(_uints(escrowId), _uints(0));
     }
 
     function test_executeRepay_RevertIf_OwnerIsNotFacilitatedAndHasNoRequest() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.expectRevert(IRequestConductor.NotEffective.selector);
         vm.prank(ownerA);
-        conductor.executeRepay(escrowId, 0);
+        conductor.executeRepay(_uints(escrowId), _uints(0));
     }
 
     function test_executeRepay_TransfersDebtAmountFromLegAccountToConductorAccount() public {
@@ -1075,6 +1101,64 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _facilitatedExecuteRepay(escrowId, 2, ACCOUNT_A);
     }
 
+    function test_requestRepay_RequestsEveryGivenLeg() public {
+        (uint256 first, uint256 second) = _escrowedTwiceBothCollateralized();
+        vm.prank(ownerA);
+        conductor.requestRepay(_uints(first, second), _uints(0, 0));
+        uint256 effectiveAtEpoch = depot.settlementEpoch() + 1;
+        assertEq(
+            conductor.requestEffectiveAtEpoch(ACCOUNT_A, conductor.repayRequestId(first, 0)),
+            effectiveAtEpoch,
+            "first leg not requested"
+        );
+        assertEq(
+            conductor.requestEffectiveAtEpoch(ACCOUNT_A, conductor.repayRequestId(second, 0)),
+            effectiveAtEpoch,
+            "second leg not requested"
+        );
+    }
+
+    function test_requestRepay_RevertIf_LengthsMismatch() public {
+        uint256 escrowId = _escrowedBothCollateralized();
+        vm.expectRevert(ISwapConductor.LengthMismatch.selector);
+        vm.prank(ownerA);
+        conductor.requestRepay(_uints(escrowId), _uints(0, 0));
+    }
+
+    function test_requestRepay_RevertIf_AnyGivenLegReverts() public {
+        uint256 escrowId = _escrowedBothCollateralized();
+        vm.expectRevert(IRequestConductor.RequestReplay.selector);
+        vm.prank(ownerA);
+        conductor.requestRepay(_uints(escrowId, escrowId), _uints(0, 0));
+    }
+
+    function test_executeRepay_RepaysEveryGivenLeg() public {
+        (uint256 first, uint256 second) = _escrowedTwiceBothCollateralized();
+        vm.prank(ownerA);
+        conductor.requestRepay(_uints(first, second), _uints(0, 0));
+        _advanceEpoch();
+        vm.prank(stranger);
+        conductor.executeRepay(_uints(first, second), _uints(0, 0));
+        (,,,, uint256 firstDebt,,) = conductor.escrowLegs(first, 0);
+        (,,,, uint256 secondDebt,,) = conductor.escrowLegs(second, 0);
+        assertEq(firstDebt, 0, "first leg not repaid");
+        assertEq(secondDebt, 0, "second leg not repaid");
+    }
+
+    function test_executeRepay_RevertIf_LengthsMismatch() public {
+        uint256 escrowId = _escrowedBothCollateralized();
+        _effectiveRepayRequest(escrowId);
+        vm.expectRevert(ISwapConductor.LengthMismatch.selector);
+        conductor.executeRepay(_uints(escrowId), _uints(0, 0));
+    }
+
+    function test_executeRepay_RevertIf_AnyGivenLegReverts() public {
+        uint256 escrowId = _escrowedBothCollateralized();
+        _effectiveRepayRequest(escrowId);
+        vm.expectRevert(IDelayedSettlementSwapConductor.NothingOwed.selector);
+        conductor.executeRepay(_uints(escrowId, escrowId), _uints(0, 0));
+    }
+
     function test_reclaim_ReturnsAmountToPaidLegAccount() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _facilitatedExecuteRepay(escrowId, 0, ACCOUNT_A);
@@ -1162,7 +1246,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_reclaim_SkipsEscrowWithRepayRequestNotYetEffective() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         uint256 deadline = conductor.escrowDeadline(escrowId);
         vm.warp(deadline + 1);
         uint256[] memory escrowIds = new uint256[](1);
@@ -1199,7 +1283,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_reclaim_PenalizesLegWhoseEffectiveRequestItCannotPay() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         vm.prank(seeder);
         depot.transferFrom(ACCOUNT_A, PENALTY, ASSET_A, 99);
         _advanceEpoch();
@@ -1214,7 +1298,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_reclaim_ReleasesReservationOfRequestItCannotPay() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.requestRepay(escrowId, 0);
+        conductor.requestRepay(_uints(escrowId), _uints(0));
         vm.prank(seeder);
         depot.transferFrom(ACCOUNT_A, PENALTY, ASSET_A, 99);
         _advanceEpoch();

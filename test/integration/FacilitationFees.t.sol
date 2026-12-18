@@ -215,7 +215,9 @@ contract FacilitationFees is SharedSetup {
         pure
         returns (ITurnstile.Action memory)
     {
-        return ITurnstile.Action({ actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS });
+        return ITurnstile.Action({
+            actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS, noExecutionAddress: false
+        });
     }
 
     function _depositWithFee(uint256 fee, address feeReceiver) internal returns (ITurnstile.DepositAction memory) {
