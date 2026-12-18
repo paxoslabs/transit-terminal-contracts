@@ -414,6 +414,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         address sender = facilitated ? ECDSA.recover(actionHash, signature) : msg.sender;
         if (action.ownerChainId != block.chainid || sender != action.owner) revert NotOwner();
         _requireDependency(action.dependsOn);
+        if (block.timestamp > action.deadline) revert Expired();
         chainId = IMessagingAdapter(messagingAdapter).HUB_CHAIN_ID();
         body = abi.encode(
             GenericMessage({

@@ -1022,6 +1022,16 @@ contract TurnstileUnitTest is Test {
         _dispatch(actions, 0);
     }
 
+    function test_dispatch_Generic_RevertIf_DeadlineHasPassedOnSpokeChain() public {
+        adapter.setHubChainId(REMOTE_CHAIN);
+        vm.warp(1000);
+        ITurnstile.GenericAction memory a = _genericAction();
+        a.deadline = block.timestamp - 1;
+        ITurnstile.Action[] memory actions = _actions(_action(ITurnstile.ActionType.Generic, abi.encode(a), 5, 0));
+        vm.expectRevert(ITurnstile.Expired.selector);
+        _dispatch(actions, 5);
+    }
+
     function test_dispatch_Generic_RevertIf_TargetAndSelectorAreNotWhitelistedOnHubChain() public {
         ITurnstile.GenericAction memory a = _genericAction();
         a.data = abi.encodeCall(MockTarget.spin, ());
