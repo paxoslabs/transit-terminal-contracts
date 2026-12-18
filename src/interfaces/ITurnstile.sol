@@ -18,6 +18,13 @@ interface ITurnstile is IMessagingReceiver {
         Generic
     }
 
+    /// @notice Execution status of messages.
+    enum MessageStatus {
+        None,
+        Executed,
+        Blocked
+    }
+
     /// @notice Body of a Deposit message, sent from a spoke chain to the hub chain.
     /// @param asset Address of the ERC20 asset being deposited.
     /// @param amount Amount of asset being deposited, denominated in native units.
@@ -25,7 +32,9 @@ interface ITurnstile is IMessagingReceiver {
     /// @param toAccountId AccountId of deposit recipient.
     /// @param facilitationFee Part of amount minted to feeReceiverAccountId instead of the recipient.
     /// @param feeReceiverAccountId AccountId receiving the facilitation fee; ignored if facilitationFee is 0.
-    /// @param salt User-set salt used to disambiguate hashes of otherwise identical messages.
+    /// @param salt Hash of the originating DepositAction, used to disambiguate hashes of otherwise identical messages.
+    /// Its EIP-712 domain binds it to the sending Turnstile, so a replacement Turnstile's messages are new to the
+    /// destination Turnstile.
     struct DepositMessage {
         address asset;
         uint256 amount;
@@ -41,7 +50,9 @@ interface ITurnstile is IMessagingReceiver {
     /// @param target Message's target address.
     /// @param data Message's calldata.
     /// @param deadline Action execution deadline.
-    /// @param salt User-set salt used to disambiguate hashes of otherwise identical messages.
+    /// @param salt Hash of the originating GenericAction, used to disambiguate hashes of otherwise identical messages.
+    /// Its EIP-712 domain binds it to the sending Turnstile, so a replacement Turnstile's messages are new to the
+    /// destination Turnstile.
     struct GenericMessage {
         address sender;
         address target;
@@ -56,8 +67,8 @@ interface ITurnstile is IMessagingReceiver {
     /// @param to Recipient of withdrawn asset.  Bare address rather than composite accountId because chainId is implied
     /// by the message's destination chain.
     /// @param salt Hash of the originating WithdrawalAction, used to disambiguate hashes of otherwise identical
-    /// messages.  A user-set salt could allow a griefing attack because WithdrawalMessage does not include any
-    /// ownership information.
+    /// messages. Its EIP-712 domain binds it to the sending Turnstile, so a replacement Turnstile's messages are new to
+    /// the destination Turnstile.
     struct WithdrawalMessage {
         address asset;
         uint256 amount;
@@ -77,8 +88,8 @@ interface ITurnstile is IMessagingReceiver {
     /// @param feeReceiverChainId ChainId element of accountId of the facilitation fee receiver.
     /// @param feeReceiver Address element of accountId of the facilitation fee receiver.
     /// @param deadline Deposit request submission deadline.
-    /// @param dependsOn Hash of a message (see digestMessage) that must already be marked in this Turnstile's
-    /// messageExecuted (dispatched from, or received and executed on, this chain), or 0 for none.
+    /// @param dependsOn Hash of a message (see digestMessage) that must already be in this Turnstile's messageStatus
+    /// as Executed (dispatched from, or received and executed on, this chain), or 0 for none.
     /// @param salt User-set salt used to disambiguate hashes of otherwise identical actions.
     /// @param permit Permit struct (ignored if `Permit.deadline` field is 0).
     struct DepositAction {
@@ -120,8 +131,8 @@ interface ITurnstile is IMessagingReceiver {
     /// @param partiallyFillable Whether withdrawal may be partially executed if owner's balance is insufficient for
     /// full amount.
     /// @param conductor HubWarehouseConductor that may request and execute the action.
-    /// @param dependsOn Hash of a message (see digestMessage) that must already be marked in this Turnstile's
-    /// messageExecuted (dispatched from, or received and executed on, this chain), or 0 for none.
+    /// @param dependsOn Hash of a message (see digestMessage) that must already be in this Turnstile's messageStatus
+    /// as Executed (dispatched from, or received and executed on, this chain), or 0 for none.
     /// @param salt User-set salt used to disambiguate hashes of otherwise identical actions.
     struct WithdrawalAction {
         uint64 ownerChainId;
@@ -143,8 +154,8 @@ interface ITurnstile is IMessagingReceiver {
     /// @param target Action call target address.
     /// @param data Action calldata.
     /// @param deadline Action execution deadline.
-    /// @param dependsOn Hash of a message (see digestMessage) that must already be marked in this Turnstile's
-    /// messageExecuted (dispatched from, or received and executed on, this chain), or 0 for none.
+    /// @param dependsOn Hash of a message (see digestMessage) that must already be in this Turnstile's messageStatus
+    /// as Executed (dispatched from, or received and executed on, this chain), or 0 for none.
     /// @param salt User-set salt used to disambiguate hashes of otherwise identical actions.
     struct GenericAction {
         uint64 ownerChainId;
@@ -200,8 +211,15 @@ interface ITurnstile is IMessagingReceiver {
     /// @param allowed Whether calldata is whitelisted.
     event GenericMessageWhitelistUpdated(address indexed target, bytes4[] selectors, bool allowed);
 
+    /// @notice A message has been added to the block list.
+    /// @param messageHash Hash of the blocked message.
+    event MessageBlocked(bytes32 indexed messageHash);
+
     /// @notice A message with an identical hash has already been processed.
     error MessageReplay();
+
+    /// @notice The message is unable to be sent or delivered because it is on the block list.
+    error MessageIsBlocked();
 
     /// @notice The address has no code.
     error NoCode();
@@ -282,10 +300,10 @@ interface ITurnstile is IMessagingReceiver {
     /// @return HubWarehouseConductor contract address.
     function hubWarehouseConductor() external view returns (address);
 
-    /// @notice Query whether a message was executed.
+    /// @notice Query the execution status of a message.
     /// @param messageHash Message's hash.
-    /// @return True if the message was executed.
-    function messageExecuted(bytes32 messageHash) external view returns (bool);
+    /// @return Message's execution status.
+    function messageStatus(bytes32 messageHash) external view returns (MessageStatus);
 
     /// @notice Query whether an address-selector combination is whitelisted for generic messages.
     /// @param target Call target.
@@ -315,6 +333,12 @@ interface ITurnstile is IMessagingReceiver {
     /// @param assets Assets to update.
     /// @param allowed Whether the assets may be deposited.
     function setAssetWhitelisted(address[] calldata assets, bool allowed) external;
+
+    /// @notice Permanently block delivery of a message; its delivery reverts with MessageIsBlocked.
+    /// @dev Sets messageHash to Blocked in messageStatus, so any action on this chain whose dependsOn is messageHash
+    /// reverts with DependencyNotExecuted. Reverts with MessageReplay if the message is Executed.
+    /// @param messageHash Hash of the message to block.
+    function blockMessage(bytes32 messageHash) external;
 
     /// @notice Disable sensitive functions in an emergency, including inbound message handling.
     function pause() external;

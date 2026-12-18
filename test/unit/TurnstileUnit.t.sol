@@ -63,11 +63,12 @@ contract TurnstileUnitTest is Test {
     function _deployTurnstile() internal returns (Turnstile t) {
         t = new Turnstile(address(authority), vault);
 
-        bytes4[] memory adminSelectors = new bytes4[](4);
+        bytes4[] memory adminSelectors = new bytes4[](5);
         adminSelectors[0] = Turnstile.setMessagingAdapter.selector;
         adminSelectors[1] = Turnstile.setHubWarehouseConductor.selector;
         adminSelectors[2] = Turnstile.setRoutable.selector;
         adminSelectors[3] = Turnstile.setAssetWhitelisted.selector;
+        adminSelectors[4] = Turnstile.blockMessage.selector;
 
         bytes4[] memory pauserSelectors = new bytes4[](2);
         pauserSelectors[0] = Turnstile.pause.selector;
@@ -111,6 +112,10 @@ contract TurnstileUnitTest is Test {
         }
     }
 
+    function _status(bytes32 messageHash) internal view returns (uint8) {
+        return uint8(turnstile.messageStatus(messageHash));
+    }
+
     function _depositAction(uint256 amount) internal view returns (ITurnstile.DepositAction memory a) {
         a.ownerChainId = uint64(block.chainid);
         a.owner = user;
@@ -152,7 +157,7 @@ contract TurnstileUnitTest is Test {
                 toAccountId: TransitAddressLib.formatTransitAddress(a.toChainId, a.to),
                 facilitationFee: a.facilitationFee,
                 feeReceiverAccountId: TransitAddressLib.formatTransitAddress(a.feeReceiverChainId, a.feeReceiver),
-                salt: a.salt
+                salt: turnstile.hashDepositAction(a)
             })
         );
     }
@@ -169,10 +174,14 @@ contract TurnstileUnitTest is Test {
         );
     }
 
-    function _genericBody(ITurnstile.GenericAction memory a, address sender) internal pure returns (bytes memory) {
+    function _genericBody(ITurnstile.GenericAction memory a, address sender) internal view returns (bytes memory) {
         return abi.encode(
             ITurnstile.GenericMessage({
-                sender: sender, target: a.target, data: a.data, deadline: a.deadline, salt: a.salt
+                sender: sender,
+                target: a.target,
+                data: a.data,
+                deadline: a.deadline,
+                salt: turnstile.hashGenericAction(a)
             })
         );
     }
@@ -312,13 +321,13 @@ contract TurnstileUnitTest is Test {
         assertEq(turnstile.hubWarehouseConductor(), address(conductor), "hubWarehouseConductor not returned");
     }
 
-    function test_messageExecuted_ReturnsFalseForUnknownMessage() public view {
-        assertFalse(turnstile.messageExecuted(keccak256("unknown")), "unknown message marked executed");
+    function test_messageStatus_ReturnsNoneForUnknownMessage() public view {
+        assertEq(_status(keccak256("unknown")), uint8(ITurnstile.MessageStatus.None), "status not None");
     }
 
-    function test_messageExecuted_ReturnsTrueForExecutedMessage() public {
+    function test_messageStatus_ReturnsStatusOfMessage() public {
         bytes32[] memory hashes = _dispatch(_actions(_depositAction(_depositAction(100))), 0);
-        assertTrue(turnstile.messageExecuted(hashes[0]), "message not marked executed");
+        assertEq(_status(hashes[0]), uint8(ITurnstile.MessageStatus.Executed), "status not Executed");
     }
 
     function test_genericMessageWhitelist_ReturnsWhetherSelectorIsWhitelisted() public view {
@@ -491,6 +500,60 @@ contract TurnstileUnitTest is Test {
         turnstile.setAssetWhitelisted(assets, true);
     }
 
+    function test_blockMessage_SetsMessageStatusToBlocked() public {
+        bytes32 messageHash = keccak256("blocked");
+        vm.prank(admin);
+        turnstile.blockMessage(messageHash);
+        assertEq(
+            uint8(turnstile.messageStatus(messageHash)),
+            uint8(ITurnstile.MessageStatus.Blocked),
+            "blocked message status not Blocked"
+        );
+    }
+
+    function test_blockMessage_EmitsMessageBlockedEvent() public {
+        bytes32 messageHash = keccak256("blocked");
+        vm.expectEmit(address(turnstile));
+        emit ITurnstile.MessageBlocked(messageHash);
+        vm.prank(admin);
+        turnstile.blockMessage(messageHash);
+    }
+
+    function test_blockMessage_BlocksDeliveryOfMessage() public {
+        bytes memory body = _withdrawalMessageBody(30);
+        bytes32 messageHash = turnstile.digestMessage(REMOTE_CHAIN, ITurnstile.ActionType.Withdrawal, body);
+        vm.prank(admin);
+        turnstile.blockMessage(messageHash);
+        vm.expectRevert(ITurnstile.MessageIsBlocked.selector);
+        _receive(ITurnstile.ActionType.Withdrawal, body);
+        assertEq(token.balanceOf(recipient), 0, "blocked withdrawal paid recipient");
+        assertEq(token.balanceOf(vault), 1000, "blocked withdrawal debited vault");
+    }
+
+    function test_blockMessage_FailsDependsOnOfBlockedMessage() public {
+        bytes32 messageHash = keccak256("blocked");
+        vm.prank(admin);
+        turnstile.blockMessage(messageHash);
+        ITurnstile.DepositAction memory a = _depositAction(100);
+        a.dependsOn = messageHash;
+        ITurnstile.Action[] memory actions = _actions(_depositAction(a));
+        vm.expectRevert(ITurnstile.DependencyNotExecuted.selector);
+        _dispatch(actions, 0);
+    }
+
+    function test_blockMessage_RevertIf_MessageIsExecuted() public {
+        bytes32[] memory hashes = _dispatch(_actions(_depositAction(_depositAction(100))), 0);
+        vm.expectRevert(ITurnstile.MessageReplay.selector);
+        vm.prank(admin);
+        turnstile.blockMessage(hashes[0]);
+    }
+
+    function test_blockMessage_RevertIf_SenderIsUnauthorized() public {
+        vm.expectRevert(abi.encodeWithSelector(IAccessManaged.AccessManagedUnauthorized.selector, stranger));
+        vm.prank(stranger);
+        turnstile.blockMessage(keccak256("blocked"));
+    }
+
     function test_pause_SetsPausedStatusToTrue() public {
         vm.prank(pauser);
         turnstile.pause();
@@ -619,6 +682,15 @@ contract TurnstileUnitTest is Test {
         );
     }
 
+    function test_dispatch_Deposit_UsesDepositActionHashAsMessageSalt() public {
+        adapter.setHubChainId(REMOTE_CHAIN);
+        ITurnstile.DepositAction memory a = _depositAction(100);
+        _dispatch(_actions(_depositAction(a)), 0);
+        (, bytes memory body) = abi.decode(adapter.lastPayload(), (ITurnstile.ActionType, bytes));
+        ITurnstile.DepositMessage memory message = abi.decode(body, (ITurnstile.DepositMessage));
+        assertEq(message.salt, turnstile.hashDepositAction(a), "salt not deposit action hash");
+    }
+
     function test_dispatch_Deposit_ExecutesDepositMessageLocallyOnHubChain() public {
         ITurnstile.DepositAction memory a = _depositAction(100);
         _dispatch(_actions(_depositAction(a)), 0);
@@ -634,7 +706,7 @@ contract TurnstileUnitTest is Test {
 
     function test_dispatch_Deposit_SetsStatusOfMessageToExecuted() public {
         bytes32[] memory hashes = _dispatch(_actions(_depositAction(_depositAction(100))), 0);
-        assertTrue(turnstile.messageExecuted(hashes[0]), "message not marked executed");
+        assertEq(_status(hashes[0]), uint8(ITurnstile.MessageStatus.Executed), "status not Executed");
     }
 
     function test_dispatch_Deposit_AppliesPermitIfPermitDeadlineIsNonzero() public {
@@ -659,7 +731,9 @@ contract TurnstileUnitTest is Test {
         a.salt = bytes32(uint256(99));
         a.dependsOn = hashes[0];
         bytes32[] memory dependentHashes = _dispatch(_actions(_depositAction(a)), 0);
-        assertTrue(turnstile.messageExecuted(dependentHashes[0]), "dependent deposit not marked executed");
+        assertEq(
+            _status(dependentHashes[0]), uint8(ITurnstile.MessageStatus.Executed), "dependent deposit not Executed"
+        );
     }
 
     function test_dispatch_Deposit_EmitsDepositEvent() public {
@@ -867,6 +941,15 @@ contract TurnstileUnitTest is Test {
         );
     }
 
+    function test_dispatch_Generic_UsesGenericActionHashAsMessageSalt() public {
+        adapter.setHubChainId(REMOTE_CHAIN);
+        ITurnstile.GenericAction memory a = _genericAction();
+        _dispatch(_actions(_genericAction(a)), 0);
+        (, bytes memory body) = abi.decode(adapter.lastPayload(), (ITurnstile.ActionType, bytes));
+        ITurnstile.GenericMessage memory message = abi.decode(body, (ITurnstile.GenericMessage));
+        assertEq(message.salt, turnstile.hashGenericAction(a), "salt not generic action hash");
+    }
+
     function test_dispatch_Generic_ExecutesGenericMessageLocallyOnHubChain() public {
         ITurnstile.GenericAction memory a = _genericAction();
         _dispatch(_actions(_genericAction(a)), 0);
@@ -1054,12 +1137,13 @@ contract TurnstileUnitTest is Test {
         );
     }
 
-    function test_handleReceivedMessage_MarksMessageExecuted() public {
+    function test_handleReceivedMessage_SetsStatusOfMessageToExecuted() public {
         bytes memory body = _genericBody(_genericAction(), user);
         _receive(ITurnstile.ActionType.Generic, body);
-        assertTrue(
-            turnstile.messageExecuted(turnstile.digestMessage(REMOTE_CHAIN, ITurnstile.ActionType.Generic, body)),
-            "message not marked executed"
+        assertEq(
+            _status(turnstile.digestMessage(REMOTE_CHAIN, ITurnstile.ActionType.Generic, body)),
+            uint8(ITurnstile.MessageStatus.Executed),
+            "status not Executed"
         );
     }
 

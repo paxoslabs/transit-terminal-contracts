@@ -82,6 +82,21 @@ contract CCIPMessagingAdapterUnitTest is Test {
         }
     }
 
+    function _requestAndSend(bytes4 finality) internal {
+        vm.prank(admin);
+        adapter.setRequestedFinality(REMOTE_CHAIN, finality);
+        _send(GAS_LIMIT);
+    }
+
+    function _allowedFinality() internal view returns (bytes4 finality) {
+        (,,, finality) = adapter.getCCVsAndFinalityConfig(REMOTE_SELECTOR, abi.encode(peerAddress));
+    }
+
+    /// @dev Runs the OffRamp's delivery check on the finality requested by the last send.
+    function ensureLastSendAllowed() external view {
+        FinalityCodec._ensureRequestedFinalityAllowed(_requestedFinality(router.lastExtraArgs()), _allowedFinality());
+    }
+
     function test_constructor_SetsRouter() public view {
         assertEq(adapter.getRouter(), address(router), "router not set");
     }
@@ -149,6 +164,17 @@ contract CCIPMessagingAdapterUnitTest is Test {
             router.lastExtraArgs(),
             ExtraArgsCodec._getBasicEncodedExtraArgsV3(uint32(GAS_LIMIT), FinalityCodec.WAIT_FOR_SAFE_FLAG),
             "extraArgs not V3 with gas limit and requested finality"
+        );
+    }
+
+    function test_send_SetsExtraArgsV3WithRequestedBlockDepth() public {
+        vm.prank(admin);
+        adapter.setRequestedFinality(REMOTE_CHAIN, FinalityCodec._encodeBlockDepth(12));
+        _send(GAS_LIMIT);
+        assertEq(
+            router.lastExtraArgs(),
+            ExtraArgsCodec._getBasicEncodedExtraArgsV3(uint32(GAS_LIMIT), FinalityCodec._encodeBlockDepth(12)),
+            "extraArgs not V3 with gas limit and requested block depth"
         );
     }
 
@@ -246,30 +272,41 @@ contract CCIPMessagingAdapterUnitTest is Test {
         _ccipReceive(_message(REMOTE_SELECTOR, stranger));
     }
 
-    function test_getCCVsAndFinalityConfig_AllowsFinalityRequestedBySend() public {
-        _send(GAS_LIMIT);
-        (,,, bytes4 allowedFinality) = adapter.getCCVsAndFinalityConfig(REMOTE_SELECTOR, abi.encode(peerAddress));
-        bytes4 requestedFinality = _requestedFinality(router.lastExtraArgs());
-        assertEq(
-            requestedFinality, FinalityCodec.WAIT_FOR_FINALITY_FLAG, "requested finality not WAIT_FOR_FINALITY_FLAG"
-        );
-        assertTrue(
-            requestedFinality == FinalityCodec.WAIT_FOR_FINALITY_FLAG
-                || (requestedFinality & allowedFinality) == requestedFinality,
-            "requested finality not allowed by receiver"
-        );
+    function test_getCCVsAndFinalityConfig_ReturnsAllowedFinality() public view {
+        assertEq(_allowedFinality(), adapter.ALLOWED_FINALITY(), "allowed finality not ALLOWED_FINALITY");
+        assertEq(adapter.ALLOWED_FINALITY(), bytes4(0xFFFF0001), "ALLOWED_FINALITY not all flags and depth 1");
     }
 
-    function test_getCCVsAndFinalityConfig_AllowsSafeRequestedBySend() public {
-        vm.prank(admin);
-        adapter.setRequestedFinality(REMOTE_CHAIN, FinalityCodec.WAIT_FOR_SAFE_FLAG);
+    function test_getCCVsAndFinalityConfig_AllowsFullFinality() public {
         _send(GAS_LIMIT);
-        (,,, bytes4 allowedFinality) = adapter.getCCVsAndFinalityConfig(REMOTE_SELECTOR, abi.encode(peerAddress));
-        bytes4 requestedFinality = _requestedFinality(router.lastExtraArgs());
-        assertEq(requestedFinality, FinalityCodec.WAIT_FOR_SAFE_FLAG, "requested finality not WAIT_FOR_SAFE_FLAG");
-        assertTrue(
-            (requestedFinality & allowedFinality) == requestedFinality, "requested finality not allowed by receiver"
-        );
+        this.ensureLastSendAllowed();
+    }
+
+    function test_getCCVsAndFinalityConfig_AllowsSafe() public {
+        _requestAndSend(FinalityCodec.WAIT_FOR_SAFE_FLAG);
+        this.ensureLastSendAllowed();
+    }
+
+    function test_getCCVsAndFinalityConfig_AllowsMinimumBlockDepth() public {
+        _requestAndSend(FinalityCodec._encodeBlockDepth(1));
+        this.ensureLastSendAllowed();
+    }
+
+    function test_getCCVsAndFinalityConfig_AllowsMaximumBlockDepth() public {
+        _requestAndSend(FinalityCodec._encodeBlockDepth(FinalityCodec.MAX_BLOCK_DEPTH));
+        this.ensureLastSendAllowed();
+    }
+
+    function testFuzz_getCCVsAndFinalityConfig_AllowsAnyBlockDepth(uint16 depth) public {
+        depth = uint16(bound(depth, 1, FinalityCodec.MAX_BLOCK_DEPTH));
+        _requestAndSend(FinalityCodec._encodeBlockDepth(depth));
+        this.ensureLastSendAllowed();
+    }
+
+    function testFuzz_getCCVsAndFinalityConfig_AllowsAnyFlag(uint8 flagBit) public {
+        flagBit = uint8(bound(flagBit, 0, 15));
+        _requestAndSend(bytes4(uint32(1) << (FinalityCodec.BLOCK_DEPTH_BITS + flagBit)));
+        this.ensureLastSendAllowed();
     }
 
     function test_supportsInterface_ReturnsTrueForSupportedInterfaces() public view {

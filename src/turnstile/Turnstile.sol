@@ -40,7 +40,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     address public hubWarehouseConductor;
 
     /// @inheritdoc ITurnstile
-    mapping(bytes32 messageHash => bool) public messageExecuted;
+    mapping(bytes32 messageHash => MessageStatus) public messageStatus;
     /// @inheritdoc ITurnstile
     mapping(address target => mapping(bytes4 selector => bool)) public genericMessageWhitelist;
     /// @inheritdoc ITurnstile
@@ -99,6 +99,13 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
             assetWhitelisted[assets[i]] = allowed;
         }
         emit AssetWhitelistUpdated(assets, allowed);
+    }
+
+    /// @inheritdoc ITurnstile
+    function blockMessage(bytes32 messageHash) external restricted {
+        if (messageStatus[messageHash] == MessageStatus.Executed) revert MessageReplay();
+        messageStatus[messageHash] = MessageStatus.Blocked;
+        emit MessageBlocked(messageHash);
     }
 
     /// @inheritdoc ITurnstile
@@ -208,7 +215,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                             feeReceiverAccountId: TransitAddressLib.formatTransitAddress(
                                 action.feeReceiverChainId, action.feeReceiver
                             ),
-                            salt: action.salt
+                            salt: hashDepositAction(action)
                         })
                     )
                 );
@@ -239,7 +246,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                             target: action.target,
                             data: action.data,
                             deadline: action.deadline,
-                            salt: action.salt
+                            salt: hashGenericAction(action)
                         })
                     )
                 );
@@ -321,7 +328,8 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     {
         DepositAction memory action = abi.decode(actionData, (DepositAction));
         // For deposits, facilitation only determines who `from` is. It is not propagated in the message.
-        address from = facilitated ? ECDSA.recover(hashDepositAction(action), signature) : msg.sender;
+        bytes32 actionHash = hashDepositAction(action);
+        address from = facilitated ? ECDSA.recover(actionHash, signature) : msg.sender;
         if (action.ownerChainId != block.chainid || from != action.owner) revert NotOwner();
         _requireDependency(action.dependsOn);
         if (block.timestamp > action.deadline) revert Expired();
@@ -345,7 +353,7 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
                 toAccountId: toAccountId,
                 facilitationFee: action.facilitationFee,
                 feeReceiverAccountId: feeReceiverAccountId,
-                salt: action.salt
+                salt: actionHash
             })
         );
         emit Deposit(action.asset, from, toAccountId, action.amount);
@@ -402,22 +410,23 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
         returns (uint64 chainId, bytes memory body)
     {
         GenericAction memory action = abi.decode(actionData, (GenericAction));
-        address sender = facilitated ? ECDSA.recover(hashGenericAction(action), signature) : msg.sender;
+        bytes32 actionHash = hashGenericAction(action);
+        address sender = facilitated ? ECDSA.recover(actionHash, signature) : msg.sender;
         if (action.ownerChainId != block.chainid || sender != action.owner) revert NotOwner();
         _requireDependency(action.dependsOn);
         chainId = IMessagingAdapter(messagingAdapter).HUB_CHAIN_ID();
         body = abi.encode(
             GenericMessage({
-                sender: sender, target: action.target, data: action.data, deadline: action.deadline, salt: action.salt
+                sender: sender, target: action.target, data: action.data, deadline: action.deadline, salt: actionHash
             })
         );
     }
 
-    /// @dev Reverts unless dependsOn is 0 or a message already marked in this Turnstile's messageExecuted. A
-    /// partially fillable withdrawal cannot be depended on: its message body holds the executed amount,
-    /// min(requested, free balance), which is unknown until execution, so its hash cannot be computed in advance.
+    /// @dev Reverts unless dependsOn is 0 or a message already Executed in this Turnstile's messageStatus. A partially
+    /// fillable withdrawal cannot be depended on: its message body holds the executed amount, min(requested, free
+    /// balance), which is unknown until execution, so its hash cannot be computed in advance.
     function _requireDependency(bytes32 dependsOn) private view {
-        if (dependsOn != 0 && !messageExecuted[dependsOn]) revert DependencyNotExecuted();
+        if (dependsOn != 0 && messageStatus[dependsOn] != MessageStatus.Executed) revert DependencyNotExecuted();
     }
 
     function _handleMessage(
@@ -434,8 +443,9 @@ contract Turnstile is AccessManaged, Pausable, EIP712, ITurnstile {
     {
         messageHash = digestMessage(sourceChainId, actionType, body);
 
-        if (messageExecuted[messageHash]) revert MessageReplay();
-        messageExecuted[messageHash] = true;
+        if (messageStatus[messageHash] == MessageStatus.Blocked) revert MessageIsBlocked();
+        if (messageStatus[messageHash] == MessageStatus.Executed) revert MessageReplay();
+        messageStatus[messageHash] = MessageStatus.Executed;
 
         if (destinationChainId == block.chainid) {
             // Same-chain messages bypass the MessagingAdapter and are executed by the Turnstile directly.

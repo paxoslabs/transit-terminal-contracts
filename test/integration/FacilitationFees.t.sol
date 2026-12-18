@@ -175,7 +175,11 @@ contract FacilitationFees is SharedSetup {
         });
         bytes memory body = abi.encode(
             ITurnstile.GenericMessage({
-                sender: alice, target: action.target, data: action.data, deadline: action.deadline, salt: action.salt
+                sender: alice,
+                target: action.target,
+                data: action.data,
+                deadline: action.deadline,
+                salt: turnstile.hashGenericAction(action)
             })
         );
         data = abi.encode(action);
