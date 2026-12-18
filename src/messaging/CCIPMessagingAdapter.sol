@@ -62,6 +62,7 @@ contract CCIPMessagingAdapter is MessagingAdapter, CCIPReceiver {
     function _quote(
         uint64 chainId,
         uint64 gasLimit,
+        bool noExecutionAddress,
         PeerConfig memory peer,
         bytes calldata payload
     )
@@ -71,12 +72,15 @@ contract CCIPMessagingAdapter is MessagingAdapter, CCIPReceiver {
         returns (uint256 bridgeFee)
     {
         return IRouterClient(getRouter())
-            .getFee(SafeCastLib.toUint64(peer.remoteId), _buildMessage(chainId, peer, gasLimit, payload));
+            .getFee(
+                SafeCastLib.toUint64(peer.remoteId), _buildMessage(chainId, peer, gasLimit, noExecutionAddress, payload)
+            );
     }
 
     function _send(
         uint64 chainId,
         uint64 gasLimit,
+        bool noExecutionAddress,
         PeerConfig memory peer,
         bytes calldata payload
     )
@@ -87,7 +91,7 @@ contract CCIPMessagingAdapter is MessagingAdapter, CCIPReceiver {
         // The router wraps and keeps all of msg.value (underpayment reverts), so overpayment is not refunded and no
         // ETH comes back to this adapter. Overpaid fees go to Chainlink's fee aggregator and are not recoverable.
         return IRouterClient(getRouter()).ccipSend{ value: msg.value }(
-            SafeCastLib.toUint64(peer.remoteId), _buildMessage(chainId, peer, gasLimit, payload)
+            SafeCastLib.toUint64(peer.remoteId), _buildMessage(chainId, peer, gasLimit, noExecutionAddress, payload)
         );
     }
 
@@ -102,20 +106,23 @@ contract CCIPMessagingAdapter is MessagingAdapter, CCIPReceiver {
         uint64 chainId,
         PeerConfig memory peer,
         uint64 gasLimit,
+        bool noExecutionAddress,
         bytes calldata payload
     )
         internal
         view
         returns (Client.EVM2AnyMessage memory)
     {
+        ExtraArgsCodec.GenericExtraArgsV3 memory extraArgs;
+        extraArgs.gasLimit = SafeCastLib.toUint32(gasLimit);
+        extraArgs.requestedFinalityConfig = requestedFinality[chainId];
+        if (noExecutionAddress) extraArgs.executor = Client.NO_EXECUTION_ADDRESS;
         return Client.EVM2AnyMessage({
             receiver: abi.encode(peer.peer),
             data: payload,
             tokenAmounts: new Client.EVMTokenAmount[](0),
             feeToken: address(0),
-            extraArgs: ExtraArgsCodec._getBasicEncodedExtraArgsV3(
-                SafeCastLib.toUint32(gasLimit), requestedFinality[chainId]
-            )
+            extraArgs: ExtraArgsCodec._encodeGenericExtraArgsV3(extraArgs)
         });
     }
 

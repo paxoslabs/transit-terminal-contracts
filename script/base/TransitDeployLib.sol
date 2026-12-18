@@ -365,11 +365,12 @@ library TransitDeployLib {
         spotSels[1] = SwapConductor.requestOrderCancellation.selector;
         targets[2] = TargetSelectors(address(hubDeployment.spotSwapConductor), spotSels);
 
-        bytes4[] memory delayedSels = new bytes4[](4);
+        bytes4[] memory delayedSels = new bytes4[](5);
         delayedSels[0] = DelayedSettlementSwapConductor.preApprove.selector;
         delayedSels[1] = SwapConductor.requestOrderCancellation.selector;
-        delayedSels[2] = DelayedSettlementSwapConductor.repay.selector;
-        delayedSels[3] = DelayedSettlementSwapConductor.reclaim.selector;
+        delayedSels[2] = DelayedSettlementSwapConductor.requestRepay.selector;
+        delayedSels[3] = DelayedSettlementSwapConductor.executeRepay.selector;
+        delayedSels[4] = DelayedSettlementSwapConductor.reclaim.selector;
         targets[3] = TargetSelectors(address(hubDeployment.delayedSettlementSwapConductor), delayedSels);
     }
 

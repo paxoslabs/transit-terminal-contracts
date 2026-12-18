@@ -178,15 +178,33 @@ interface IMessagingAdapter {
     /// @notice Bridge fee to send a message.
     /// @param chainId Destination chainId.
     /// @param gasLimit Gas the message requests on the destination.
+    /// @param noExecutionAddress Whether the message must be executed manually rather than by the bridge's executor.
     /// @param payload Message payload.
     /// @return bridgeFee Fee in native token.
-    function quote(uint64 chainId, uint64 gasLimit, bytes calldata payload) external view returns (uint256 bridgeFee);
+    function quote(
+        uint64 chainId,
+        uint64 gasLimit,
+        bool noExecutionAddress,
+        bytes calldata payload
+    )
+        external
+        view
+        returns (uint256 bridgeFee);
 
     /// @notice Send a message to a remote chain. Only callable by the LOCAL_TURNSTILE; msg.value pays the bridge fee.
     /// @param chainId Destination chainId.
     /// @param gasLimit Gas the message requests on the destination.
+    /// @param noExecutionAddress Whether the message must be executed manually rather than by the bridge's executor.
     /// @param payload Message payload.
     /// @return messageId Bridge message id.
-    function send(uint64 chainId, uint64 gasLimit, bytes calldata payload) external payable returns (bytes32 messageId);
+    function send(
+        uint64 chainId,
+        uint64 gasLimit,
+        bool noExecutionAddress,
+        bytes calldata payload
+    )
+        external
+        payable
+        returns (bytes32 messageId);
 
 }

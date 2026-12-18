@@ -71,7 +71,7 @@ contract MessagingAdapterUnitTest is Test {
 
     function _send(uint64 gasLimit) internal returns (bytes32) {
         vm.prank(address(turnstile));
-        return adapter.send{ value: 0.1 ether }(REMOTE_CHAIN, gasLimit, payload);
+        return adapter.send{ value: 0.1 ether }(REMOTE_CHAIN, gasLimit, false, payload);
     }
 
     function _unauthorized() internal view returns (bytes memory) {
@@ -283,6 +283,12 @@ contract MessagingAdapterUnitTest is Test {
         assertEq(adapter.lastValue(), 0.1 ether, "msg.value not forwarded");
     }
 
+    function test_send_ForwardsNoExecutionAddressToBridge() public {
+        vm.prank(address(turnstile));
+        adapter.send{ value: 0.1 ether }(REMOTE_CHAIN, GAS_LIMIT, true, payload);
+        assertTrue(adapter.lastNoExecutionAddress(), "noExecutionAddress not forwarded");
+    }
+
     function test_send_ReturnsMessageId() public {
         assertEq(_send(GAS_LIMIT), keccak256(abi.encode(uint256(1))), "message id not returned");
     }
@@ -306,13 +312,13 @@ contract MessagingAdapterUnitTest is Test {
     function test_send_RevertIf_SenderIsNotLocalTurnstile() public {
         vm.expectRevert(IMessagingAdapter.OnlyLocalTurnstile.selector);
         vm.prank(stranger);
-        adapter.send(REMOTE_CHAIN, GAS_LIMIT, payload);
+        adapter.send(REMOTE_CHAIN, GAS_LIMIT, false, payload);
     }
 
     function test_send_RevertIf_PeerIsNotSet() public {
         vm.expectRevert(abi.encodeWithSelector(IMessagingAdapter.PeerNotSet.selector, 20));
         vm.prank(address(turnstile));
-        adapter.send(20, GAS_LIMIT, payload);
+        adapter.send(20, GAS_LIMIT, false, payload);
     }
 
     function test_send_RevertIf_MessagesToChainAreNotAllowed() public {
@@ -334,32 +340,40 @@ contract MessagingAdapterUnitTest is Test {
 
     function test_quote_ReturnsBridgeFee() public view {
         assertEq(
-            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, payload),
-            uint256(keccak256(abi.encode(REMOTE_CHAIN, GAS_LIMIT, PEER, payload))) >> 128,
+            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, false, payload),
+            uint256(keccak256(abi.encode(REMOTE_CHAIN, GAS_LIMIT, false, PEER, payload))) >> 128,
             "bridge fee not returned"
+        );
+    }
+
+    function test_quote_ReturnsBridgeFeeForNoExecutionAddress() public view {
+        assertEq(
+            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, true, payload),
+            uint256(keccak256(abi.encode(REMOTE_CHAIN, GAS_LIMIT, true, PEER, payload))) >> 128,
+            "bridge fee not quoted for noExecutionAddress"
         );
     }
 
     function test_quote_RevertIf_PeerIsNotSet() public {
         vm.expectRevert(abi.encodeWithSelector(IMessagingAdapter.PeerNotSet.selector, 20));
-        adapter.quote(20, GAS_LIMIT, payload);
+        adapter.quote(20, GAS_LIMIT, false, payload);
     }
 
     function test_quote_RevertIf_MessagesToChainAreNotAllowed() public {
         vm.prank(admin);
         adapter.setAllowMessagesToChain(REMOTE_CHAIN, false);
         vm.expectRevert(abi.encodeWithSelector(IMessagingAdapter.MessagesNotAllowedTo.selector, REMOTE_CHAIN));
-        adapter.quote(REMOTE_CHAIN, GAS_LIMIT, payload);
+        adapter.quote(REMOTE_CHAIN, GAS_LIMIT, false, payload);
     }
 
     function test_quote_RevertIf_GasLimitExceedsMessageGasLimit() public {
         vm.expectRevert(IMessagingAdapter.GasLimitExceeded.selector);
-        adapter.quote(REMOTE_CHAIN, GAS_LIMIT + 1, payload);
+        adapter.quote(REMOTE_CHAIN, GAS_LIMIT + 1, false, payload);
     }
 
     function test_quote_RevertIf_GasLimitIsBelowMinimumMessageGas() public {
         vm.expectRevert(IMessagingAdapter.GasTooLow.selector);
-        adapter.quote(REMOTE_CHAIN, MIN_GAS - 1, payload);
+        adapter.quote(REMOTE_CHAIN, MIN_GAS - 1, false, payload);
     }
 
     function test__receive_DeliversPayloadToLocalTurnstile() public {

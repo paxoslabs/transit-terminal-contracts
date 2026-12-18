@@ -172,11 +172,14 @@ interface ITurnstile is IMessagingReceiver {
     /// @param data ABI-encoded DepositAction, WithdrawalAction, or GenericAction.
     /// @param bridgeFee Cross-chain bridge fee (ignored by `quote`).
     /// @param messageGas Cross-chain destination message execution gas limit.
+    /// @param noExecutionAddress Whether the message must be executed manually on the destination. When true, the
+    /// bridge fee covers verification only.
     struct Action {
         ActionType actionType;
         bytes data;
         uint256 bridgeFee;
         uint64 messageGas;
+        bool noExecutionAddress;
     }
 
     /// @notice A DepositAction was initiated and custody taken of underlying assets.
@@ -321,7 +324,7 @@ interface ITurnstile is IMessagingReceiver {
     function setHubWarehouseConductor(address _hubWarehouseConductor) external;
 
     /// @notice Set the routability of an address-selector combination by generic messages.
-    /// @dev Routable targets must use the `ConductorGatedByTurnstile` meta-transaction implementation in order to
+    /// @dev Routable targets must use the `Conductor` meta-transaction implementation in order to
     /// properly attribute a message to its sender. Allowing reverts for targets holding a VAULT allowance for this
     /// Turnstile and for any selector the authority restricts to the TURNSTILE role.
     /// @param target Call target.
