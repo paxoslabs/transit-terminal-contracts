@@ -63,7 +63,15 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
     }
 
     /// @inheritdoc IDelayedSettlementSwapConductor
-    function repay(uint256 escrowId, uint256 side) external {
+    function repay(uint256[] calldata escrowIds, uint256[] calldata sides) external {
+        if (escrowIds.length != sides.length) revert LengthMismatch();
+        for (uint256 i; i < escrowIds.length; i++) {
+            _repay(escrowIds[i], sides[i]);
+        }
+    }
+
+    /// @dev internal function used in repay loop
+    function _repay(uint256 escrowId, uint256 side) internal {
         if (block.timestamp > escrowDeadline[escrowId]) revert SettlementPeriodOver();
         // side will revert with out of bounds if > 1
         Leg storage leg = escrowLegs[escrowId][side];

@@ -290,6 +290,22 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _settle(orders, _signatures(orders), _pairedFills(_pairedFill(100, 50)));
     }
 
+    /// @dev Repays one leg through the batch repay.
+    function _repay(uint256 escrowId, uint256 side) internal {
+        conductor.repay(_uints(escrowId), _uints(side));
+    }
+
+    function _uints(uint256 a) internal pure returns (uint256[] memory values) {
+        values = new uint256[](1);
+        values[0] = a;
+    }
+
+    function _uints(uint256 a, uint256 b) internal pure returns (uint256[] memory values) {
+        values = new uint256[](2);
+        values[0] = a;
+        values[1] = b;
+    }
+
     function _assertEscrowDeleted(uint256 escrowId) internal view {
         (bytes28 accountId,,,,,,) = conductor.escrowLegs(escrowId, 0);
         assertEq(accountId, bytes28(0), "leg 0 not deleted");
@@ -811,14 +827,14 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_repay_TransfersDebtAmountFromLegAccountToConductorAccount() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         assertEq(depot.balanceOf(CONDUCTOR_ACCOUNT, ASSET_A), 100, "debt amount not transferred");
     }
 
     function test_repay_SetsDebtOfLegToZero() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         (,,,, uint256 debt,,) = conductor.escrowLegs(escrowId, 0);
         assertEq(debt, 0, "debt not zeroed");
     }
@@ -827,7 +843,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.recordLogs();
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bytes32 releasedTopic = keccak256("Released(uint256)");
         for (uint256 i; i < logs.length; i++) {
@@ -840,7 +856,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_repay_ReleasesEscrowWhenBothLegsArePaid() public {
         uint256 escrowId = _escrowed();
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         assertEq(depot.balanceOf(RECEIVER_B, ASSET_A), 100, "counterparty receiver not paid");
         assertEq(depot.balanceOf(RECEIVER_A, ASSET_B), 50, "receiver not paid");
     }
@@ -855,7 +871,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         fill.fees = [uint256(10), uint256(0)];
         _settle(orders, _signatures(orders), _pairedFills(fill));
         vm.prank(ownerA);
-        conductor.repay(1, 0);
+        _repay(1, 0);
         assertEq(depot.balanceOf(RECEIVER_B, ASSET_A), 100, "receiver paid without fee deducted");
         assertEq(depot.balanceOf(RECEIVER_A, ASSET_B), 50, "receiver not paid in full");
     }
@@ -870,14 +886,14 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         fill.fees = [uint256(10), uint256(0)];
         _settle(orders, _signatures(orders), _pairedFills(fill));
         vm.prank(ownerA);
-        conductor.repay(1, 0);
+        _repay(1, 0);
         assertEq(depot.balanceOf(SURPLUS, ASSET_A), 10, "fee not paid to surplus recipient");
     }
 
     function test_repay_DeletesEscrowLegsAndDeadlineOnRelease() public {
         uint256 escrowId = _escrowed();
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         _assertEscrowDeleted(escrowId);
     }
 
@@ -885,7 +901,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         uint256 escrowId = _escrowed();
         _freeze(ownerB);
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         assertEq(depot.balanceOf(ACCOUNT_A, ASSET_A), 100, "leg 0 not refunded");
         assertEq(depot.balanceOf(ACCOUNT_B, ASSET_B), 50, "leg 1 not refunded");
         assertEq(depot.balanceOf(RECEIVER_B, ASSET_A), 0, "counterparty receiver paid");
@@ -897,7 +913,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.expectEmit(address(conductor));
         emit IDelayedSettlementSwapConductor.Repaid(escrowId, 0);
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
     }
 
     function test_repay_EmitsReleasedEventWhenBothLegsArePaid() public {
@@ -905,7 +921,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.expectEmit(address(conductor));
         emit IDelayedSettlementSwapConductor.Released(escrowId);
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
     }
 
     function test_repay_EmitsRefundedEventIfCounterpartyOwnerIsFrozen() public {
@@ -914,7 +930,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.expectEmit(address(conductor));
         emit IDelayedSettlementSwapConductor.Refunded(escrowId);
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
     }
 
     function test_repay_RevertIf_EscrowDeadlineHasPassed() public {
@@ -922,20 +938,20 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         vm.expectRevert(IDelayedSettlementSwapConductor.SettlementPeriodOver.selector);
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
     }
 
     function test_repay_RevertIf_EscrowDoesNotExist() public {
         vm.expectRevert(IDelayedSettlementSwapConductor.SettlementPeriodOver.selector);
         vm.prank(ownerA);
-        conductor.repay(999, 0);
+        _repay(999, 0);
     }
 
     function test_repay_RevertIf_SenderIsNotLegOwner() public {
         uint256 escrowId = _escrowed();
         vm.expectRevert(ISwapConductor.NotOwner.selector);
         vm.prank(stranger);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
     }
 
     function test_repay_RevertIf_LegAccountIsFrozen() public {
@@ -943,27 +959,57 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         _freeze(ownerA);
         vm.expectRevert(abi.encodeWithSelector(IDepot.AccountFrozen.selector, ACCOUNT_A));
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
     }
 
     function test_repay_RevertIf_LegHasNothingOwed() public {
         uint256 escrowId = _escrowed();
         vm.expectRevert(IDelayedSettlementSwapConductor.NothingOwed.selector);
         vm.prank(ownerB);
-        conductor.repay(escrowId, 1);
+        _repay(escrowId, 1);
     }
 
     function test_repay_RevertIf_SideIsOutOfBounds() public {
         uint256 escrowId = _escrowed();
         vm.expectRevert(stdError.indexOOBError);
         vm.prank(ownerA);
-        conductor.repay(escrowId, 2);
+        _repay(escrowId, 2);
+    }
+
+    function test_repay_RepaysEveryGivenLeg() public {
+        IDelayedSettlementSwapConductor.DelayedSettlementOrder[] memory orders =
+            _orders(_collateralizedOrderA(), _orderBCollateralized());
+        _seed(ACCOUNT_A, ASSET_A, 100);
+        _seed(ACCOUNT_B, ASSET_B, 50);
+        uint256 first = conductor.escrowCount() + 1;
+        uint256 second = first + 1;
+        _settle(orders, _signatures(orders), _pairedFills(_pairedFill(50, 25), _pairedFill(50, 25)));
+        vm.prank(ownerA);
+        conductor.repay(_uints(first, second), _uints(0, 0));
+        (,,,, uint256 firstDebt,,) = conductor.escrowLegs(first, 0);
+        (,,,, uint256 secondDebt,,) = conductor.escrowLegs(second, 0);
+        assertEq(firstDebt, 0, "first leg not repaid");
+        assertEq(secondDebt, 0, "second leg not repaid");
+    }
+
+    function test_repay_RevertIf_LengthsMismatch() public {
+        uint256 escrowId = _escrowed();
+        vm.expectRevert(ISwapConductor.LengthMismatch.selector);
+        vm.prank(ownerA);
+        conductor.repay(_uints(escrowId), _uints(0, 0));
+    }
+
+    function test_repay_RevertIf_AnyGivenLegReverts() public {
+        uint256 escrowId = _escrowedBothCollateralized();
+        vm.expectRevert(IDelayedSettlementSwapConductor.NothingOwed.selector);
+        vm.prank(ownerA);
+        conductor.repay(_uints(escrowId, escrowId), _uints(0, 0));
     }
 
     function test_reclaim_ReturnsAmountToPaidLegAccount() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
@@ -974,7 +1020,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
     function test_reclaim_ReturnsAmountToFrozenPaidLegAccount() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
-        conductor.repay(escrowId, 0);
+        _repay(escrowId, 0);
         _freeze(ownerA);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);

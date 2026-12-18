@@ -179,10 +179,10 @@ interface IDelayedSettlementSwapConductor is ISwapConductor {
     /// @param order Order to approve; the sender must be its owner.
     function preApprove(DelayedSettlementOrder calldata order) external;
 
-    /// @notice Repay a leg of an escrow in full. Releases the escrow once both sides are paid.
-    /// @param escrowId Escrow id.
-    /// @param side Side to repay (0 or 1); the sender must own it.
-    function repay(uint256 escrowId, uint256 side) external;
+    /// @notice Repay legs of escrows in full. Releases each escrow once both its sides are paid.
+    /// @param escrowIds Escrow id per leg.
+    /// @param sides Side to repay per leg (0 or 1); the sender must own each.
+    function repay(uint256[] calldata escrowIds, uint256[] calldata sides) external;
 
     /// @notice Unwind escrows whose settlement period ended without full repayment.
     /// @param escrowIds Escrows to reclaim.
