@@ -229,7 +229,9 @@ abstract contract SharedSetup is Test {
 
     function _dispatchOne(Turnstile chainTurnstile, ITurnstile.ActionType actionType, bytes memory data) internal {
         ITurnstile.Action[] memory actions = new ITurnstile.Action[](1);
-        actions[0] = ITurnstile.Action({ actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS });
+        actions[0] = ITurnstile.Action({
+            actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS, noExecutionAddress: false
+        });
         chainTurnstile.dispatch(actions);
     }
 
@@ -243,7 +245,9 @@ abstract contract SharedSetup is Test {
     {
         vm.chainId(chainId);
         ITurnstile.Action[] memory actions = new ITurnstile.Action[](1);
-        actions[0] = ITurnstile.Action({ actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS });
+        actions[0] = ITurnstile.Action({
+            actionType: actionType, data: data, bridgeFee: 0, messageGas: MESSAGE_GAS, noExecutionAddress: false
+        });
         bytes[] memory signatures = new bytes[](1);
         signatures[0] = signature;
         vm.prank(SOLVER_ADDRESS);

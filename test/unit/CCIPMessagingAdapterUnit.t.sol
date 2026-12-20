@@ -58,7 +58,7 @@ contract CCIPMessagingAdapterUnitTest is Test {
 
     function _send(uint64 gasLimit) internal returns (bytes32) {
         vm.prank(address(turnstile));
-        return adapter.send{ value: 0.1 ether }(REMOTE_CHAIN, gasLimit, payload);
+        return adapter.send{ value: 0.1 ether }(REMOTE_CHAIN, gasLimit, false, payload);
     }
 
     function _message(uint64 sourceChainSelector, address sender) internal view returns (Client.Any2EVMMessage memory) {
@@ -86,6 +86,14 @@ contract CCIPMessagingAdapterUnitTest is Test {
         vm.prank(admin);
         adapter.setRequestedFinality(REMOTE_CHAIN, finality);
         _send(GAS_LIMIT);
+    }
+
+    function _extraArgsWithoutExecutor() internal pure returns (bytes memory) {
+        ExtraArgsCodec.GenericExtraArgsV3 memory extraArgs;
+        extraArgs.gasLimit = uint32(GAS_LIMIT);
+        extraArgs.requestedFinalityConfig = FinalityCodec.WAIT_FOR_FINALITY_FLAG;
+        extraArgs.executor = Client.NO_EXECUTION_ADDRESS;
+        return ExtraArgsCodec._encodeGenericExtraArgsV3(extraArgs);
     }
 
     function _allowedFinality() internal view returns (bytes4 finality) {
@@ -178,6 +186,12 @@ contract CCIPMessagingAdapterUnitTest is Test {
         );
     }
 
+    function test_send_SetsNoExecutionAddressAsExecutorIfNoExecutionAddressIsTrue() public {
+        vm.prank(address(turnstile));
+        adapter.send{ value: 0.1 ether }(REMOTE_CHAIN, GAS_LIMIT, true, payload);
+        assertEq(router.lastExtraArgs(), _extraArgsWithoutExecutor(), "extraArgs not V3 with no-execution executor");
+    }
+
     function test_send_ReturnsRouterMessageId() public {
         assertEq(_send(GAS_LIMIT), router.MESSAGE_ID(), "router message id not returned");
     }
@@ -214,7 +228,7 @@ contract CCIPMessagingAdapterUnitTest is Test {
             )
         });
         assertEq(
-            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, payload),
+            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, false, payload),
             router.getFee(REMOTE_SELECTOR, message),
             "fee not router fee for built message"
         );
@@ -232,9 +246,25 @@ contract CCIPMessagingAdapterUnitTest is Test {
             extraArgs: ExtraArgsCodec._getBasicEncodedExtraArgsV3(uint32(GAS_LIMIT), FinalityCodec.WAIT_FOR_SAFE_FLAG)
         });
         assertEq(
-            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, payload),
+            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, false, payload),
             router.getFee(REMOTE_SELECTOR, message),
             "fee not router fee for message with requested finality"
+        );
+    }
+
+    function test_quote_ReturnsRouterFeeForMessageWithoutExecutor() public {
+        router.setFee(1 ether);
+        Client.EVM2AnyMessage memory message = Client.EVM2AnyMessage({
+            receiver: abi.encode(peer),
+            data: payload,
+            tokenAmounts: new Client.EVMTokenAmount[](0),
+            feeToken: address(0),
+            extraArgs: _extraArgsWithoutExecutor()
+        });
+        assertEq(
+            adapter.quote(REMOTE_CHAIN, GAS_LIMIT, true, payload),
+            router.getFee(REMOTE_SELECTOR, message),
+            "fee not router fee for message without executor"
         );
     }
 
@@ -242,7 +272,7 @@ contract CCIPMessagingAdapterUnitTest is Test {
         vm.prank(admin);
         adapter.setPeer(REMOTE_CHAIN, peer, uint256(type(uint64).max) + 1, GAS_LIMIT, MIN_GAS, true, true);
         vm.expectRevert(SafeCastLib.Overflow.selector);
-        adapter.quote(REMOTE_CHAIN, GAS_LIMIT, payload);
+        adapter.quote(REMOTE_CHAIN, GAS_LIMIT, false, payload);
     }
 
     function test_ccipReceive_DeliversDataToLocalTurnstile() public {
