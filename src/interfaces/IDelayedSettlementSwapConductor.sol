@@ -181,6 +181,9 @@ interface IDelayedSettlementSwapConductor is ISwapConductor, IRequestConductor {
     function preApprove(DelayedSettlementOrder calldata order) external;
 
     /// @notice Request to repay legs of escrows in full, reserving each debt from the next epoch.
+    /// @dev An account may submit a repay request regardless of whether it has the funds to execute the repayment.
+    /// This may delay reclamation until the beginning of the first epoch after the repayment deadline, and repayment
+    /// remains possible until then.
     /// @param escrowIds Escrow id per leg.
     /// @param sides Side to repay per leg (0 or 1); the sender must own each.
     function requestRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external;
