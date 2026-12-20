@@ -1174,91 +1174,91 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         conductor.executeRepay(_uints(escrowId, escrowId), _uints(0, 1));
     }
 
-    function test_reclaim_ReturnsAmountToPaidLegAccount() public {
+    function test_resolveExpired_ReturnsAmountToPaidLegAccount() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _facilitatedExecuteRepay(escrowId, 0, ACCOUNT_A);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(depot.balanceOf(ACCOUNT_A, ASSET_A), 100, "paid leg not refunded amount");
     }
 
-    function test_reclaim_ReturnsAmountToFrozenPaidLegAccount() public {
+    function test_resolveExpired_ReturnsAmountToFrozenPaidLegAccount() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _facilitatedExecuteRepay(escrowId, 0, ACCOUNT_A);
         _freeze(ownerA);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(depot.balanceOf(ACCOUNT_A, ASSET_A), 100, "frozen paid leg not refunded amount");
     }
 
-    function test_reclaim_SendsCollateralOfUnpaidLegToPenaltyRecipientAccount() public {
+    function test_resolveExpired_SendsCollateralOfUnpaidLegToPenaltyRecipientAccount() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(depot.balanceOf(PENALTY, ASSET_A), 1, "leg 0 collateral not penalized");
         assertEq(depot.balanceOf(PENALTY, ASSET_B), 1, "leg 1 collateral not penalized");
     }
 
-    function test_reclaim_DeletesEscrowLegsAndDeadline() public {
+    function test_resolveExpired_DeletesEscrowLegsAndDeadline() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         _assertEscrowDeleted(escrowId);
     }
 
-    function test_reclaim_AcceptsEmptyEscrowIdsArray() public {
-        conductor.reclaim(new uint256[](0));
+    function test_resolveExpired_AcceptsEmptyEscrowIdsArray() public {
+        conductor.resolveExpired(new uint256[](0));
     }
 
-    function test_reclaim_SkipsNonexistentEscrow() public {
+    function test_resolveExpired_SkipsNonexistentEscrow() public {
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = conductor.escrowCount() + 1;
         vm.recordLogs();
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(vm.getRecordedLogs().length, 0, "nonexistent escrow emitted an event");
     }
 
-    function test_reclaim_SkipsClosedEscrow() public {
+    function test_resolveExpired_SkipsClosedEscrow() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         vm.recordLogs();
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(vm.getRecordedLogs().length, 0, "closed escrow emitted an event");
         assertEq(depot.balanceOf(PENALTY, ASSET_A), 1, "closed escrow penalized twice");
     }
 
-    function test_reclaim_ReclaimsRestOfBatchAfterSkippedEscrow() public {
+    function test_resolveExpired_ResolvesRestOfBatchAfterSkippedEscrow() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](2);
         escrowIds[0] = escrowId + 1;
         escrowIds[1] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         _assertEscrowDeleted(escrowId);
     }
 
-    function test_reclaim_EmitsReclaimedEvent() public {
+    function test_resolveExpired_EmitsReclaimedEvent() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
         vm.expectEmit(address(conductor));
         emit IDelayedSettlementSwapConductor.Reclaimed(escrowId);
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
     }
 
-    function test_reclaim_SkipsEscrowWithRepayRequestNotYetEffective() public {
+    function test_resolveExpired_SkipsEscrowWithRepayRequestNotYetEffective() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
         conductor.requestRepay(_uints(escrowId), _uints(0));
@@ -1266,23 +1266,23 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.warp(deadline + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(conductor.escrowDeadline(escrowId), deadline, "escrow reclaimed before request was effective");
     }
 
-    function test_reclaim_RepaysEffectiveRequestBeforeReclaiming() public {
+    function test_resolveExpired_RepaysEffectiveRequestBeforeReclaiming() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _effectiveRepayRequest(escrowId);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(depot.balanceOf(ACCOUNT_A, ASSET_A), 100, "requesting leg not treated as paid");
         assertEq(depot.balanceOf(PENALTY, ASSET_A), 0, "requesting leg penalized");
         assertEq(depot.balanceOf(PENALTY, ASSET_B), 1, "unpaid leg not penalized");
     }
 
-    function test_reclaim_ReleasesEscrowIfEffectiveRequestPaysAllDebt() public {
+    function test_resolveExpired_ReleasesEscrowIfEffectiveRequestPaysAllDebt() public {
         uint256 escrowId = _escrowed();
         _effectiveRepayRequest(escrowId);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
@@ -1290,12 +1290,12 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         escrowIds[0] = escrowId;
         vm.expectEmit(address(conductor));
         emit IDelayedSettlementSwapConductor.Released(escrowId);
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(depot.balanceOf(RECEIVER_B, ASSET_A), 100, "counterparty receiver not paid");
         assertEq(depot.balanceOf(RECEIVER_A, ASSET_B), 50, "receiver not paid");
     }
 
-    function test_reclaim_PenalizesLegWhoseEffectiveRequestItCannotPay() public {
+    function test_resolveExpired_PenalizesLegWhoseEffectiveRequestItCannotPay() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
         conductor.requestRepay(_uints(escrowId), _uints(0));
@@ -1305,12 +1305,12 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(depot.balanceOf(PENALTY, ASSET_A), 100, "unpayable leg collateral not penalized");
         _assertEscrowDeleted(escrowId);
     }
 
-    function test_reclaim_ReleasesReservationOfRequestItCannotPay() public {
+    function test_resolveExpired_ReleasesReservationOfRequestItCannotPay() public {
         uint256 escrowId = _escrowedBothCollateralized();
         vm.prank(ownerA);
         conductor.requestRepay(_uints(escrowId), _uints(0));
@@ -1320,7 +1320,7 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         _seed(ACCOUNT_A, ASSET_A, 10);
         assertEq(depot.freeBalanceOf(ACCOUNT_A, ASSET_A), 10, "reservation not released");
         assertEq(
@@ -1330,24 +1330,24 @@ contract DelayedSettlementSwapConductorUnitTest is Test {
         );
     }
 
-    function test_reclaim_PenalizesFrozenLegWithEffectiveRequest() public {
+    function test_resolveExpired_PenalizesFrozenLegWithEffectiveRequest() public {
         uint256 escrowId = _escrowedBothCollateralized();
         _effectiveRepayRequest(escrowId);
         _freeze(ownerA);
         vm.warp(conductor.escrowDeadline(escrowId) + 1);
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
         assertEq(depot.balanceOf(PENALTY, ASSET_A), 1, "frozen leg collateral not penalized");
         assertEq(depot.balanceOf(ACCOUNT_A, ASSET_A), 99, "frozen leg debt taken");
     }
 
-    function test_reclaim_RevertIf_SettlementPeriodIsStillActive() public {
+    function test_resolveExpired_RevertIf_SettlementPeriodIsStillActive() public {
         uint256 escrowId = _escrowedBothCollateralized();
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = escrowId;
         vm.expectRevert(IDelayedSettlementSwapConductor.SettlementPeriodActive.selector);
-        conductor.reclaim(escrowIds);
+        conductor.resolveExpired(escrowIds);
     }
 
     function test_hashOrder_ReturnsEip712DigestOfOrder() public view {

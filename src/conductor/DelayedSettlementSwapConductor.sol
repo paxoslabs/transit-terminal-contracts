@@ -118,18 +118,18 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
     }
 
     /// @inheritdoc IDelayedSettlementSwapConductor
-    function reclaim(uint256[] calldata escrowIds) external {
+    function resolveExpired(uint256[] calldata escrowIds) external {
         for (uint256 i; i < escrowIds.length; i++) {
-            _reclaim(escrowIds[i]);
+            _resolveExpired(escrowIds[i]);
         }
     }
 
-    /// @dev internal function used in reclaim loop
-    function _reclaim(uint256 escrowId) internal {
+    /// @dev internal function used in resolveExpired loop
+    function _resolveExpired(uint256 escrowId) internal {
         uint256 deadline = escrowDeadline[escrowId];
         // Skip closed or nonexistent escrows instead of reverting, so one front-run id can't revert a whole batch
         if (deadline == 0) return;
-        // Cannot reclaim until escrowDeadline has passed
+        // Cannot resolve until escrowDeadline has passed
         if (block.timestamp <= deadline) revert SettlementPeriodActive();
         if (!_repayRequestResolvable(escrowId, 0) || !_repayRequestResolvable(escrowId, 1)) return;
         _resolveRepayRequest(escrowId, 0);
@@ -149,8 +149,8 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         emit Reclaimed(escrowId);
     }
 
-    /// @dev True when reclaim can settle the leg's repay request now: no request, already consumed, or effective at
-    /// the current settlement epoch.
+    /// @dev True when resolveExpired can settle the leg's repay request now: no request, already consumed, or effective
+    /// at the current settlement epoch.
     function _repayRequestResolvable(uint256 escrowId, uint256 side) internal view returns (bool) {
         uint256 effectiveAtEpoch =
             requestEffectiveAtEpoch[escrowLegs[escrowId][side].accountId][repayRequestId(escrowId, side)];
@@ -174,7 +174,7 @@ contract DelayedSettlementSwapConductor is IDelayedSettlementSwapConductor, Swap
         _repayLeg(escrowId, side);
     }
 
-    /// @dev Helper used to reclaim a single leg. Run for both legs upon _reclaim
+    /// @dev Helper used to reclaim a single leg. Run for both legs when _resolveExpired unwinds an escrow
     function _reclaimLeg(Leg memory leg) internal {
         bytes28 conductorAccountId = _conductorAccountId();
         // If leg.debt == 0 then this leg was paid or was never a collateralized order to begin with. The funds must

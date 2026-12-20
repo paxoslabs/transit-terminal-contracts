@@ -103,8 +103,8 @@ contract DelayedSettlementHappyPaths is SharedSetup {
         assertEq(delayedSettlementSwapConductor.escrowDeadline(1), 0, "escrow released");
     }
 
-    /// @dev alice never repays. After the deadline she can no longer repay, anyone may reclaim, bob's USDC is returned
-    /// and alice's collateral goes to the penalty recipient.
+    /// @dev alice never repays. After the deadline she can no longer repay, anyone may resolve the escrow, bob's USDC
+    /// is returned and alice's collateral goes to the penalty recipient.
     function testCollateralizedOrderUnpaidIsReclaimed() public {
         _deposit(alice, SPOKE, robinhoodUsdg, HUB_CHAIN_ID, AMOUNT);
         _deposit(bob, HUB_CHAIN_ID, usdc, HUB_CHAIN_ID, AMOUNT);
@@ -120,7 +120,7 @@ contract DelayedSettlementHappyPaths is SharedSetup {
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = 1;
         vm.prank(makeAddr("anyone"));
-        delayedSettlementSwapConductor.reclaim(escrowIds);
+        delayedSettlementSwapConductor.resolveExpired(escrowIds);
 
         assertEq(_balance(HUB_CHAIN_ID, bob, HUB_CHAIN_ID, usdc), AMOUNT, "bob usdc returned");
         assertEq(_balance(HUB_CHAIN_ID, bob, SPOKE), 0, "bob bought nothing");
@@ -160,8 +160,8 @@ contract DelayedSettlementHappyPaths is SharedSetup {
         assertEq(delayedSettlementSwapConductor.escrowDeadline(1), 0, "escrow released");
     }
 
-    /// @dev Both orders are collateralized but only alice repays. On reclaim alice gets her full amount back, and bob's
-    /// collateral is forfeited.
+    /// @dev Both orders are collateralized but only alice repays. On resolveExpired alice gets her full amount back,
+    /// and bob's collateral is forfeited.
     function testBothCollateralizedOneDefaultsIsReclaimed() public {
         _deposit(alice, SPOKE, robinhoodUsdg, HUB_CHAIN_ID, AMOUNT);
         _deposit(bob, HUB_CHAIN_ID, usdc, HUB_CHAIN_ID, COLLATERAL);
@@ -178,7 +178,7 @@ contract DelayedSettlementHappyPaths is SharedSetup {
         uint256[] memory escrowIds = new uint256[](1);
         escrowIds[0] = 1;
         vm.prank(makeAddr("anyone"));
-        delayedSettlementSwapConductor.reclaim(escrowIds);
+        delayedSettlementSwapConductor.resolveExpired(escrowIds);
 
         assertEq(_balance(HUB_CHAIN_ID, alice, SPOKE), AMOUNT, "alice full amount returned");
         assertEq(_balance(HUB_CHAIN_ID, alice, HUB_CHAIN_ID, usdc), 0, "alice bought nothing");

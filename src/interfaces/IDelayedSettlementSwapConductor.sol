@@ -171,7 +171,7 @@ interface IDelayedSettlementSwapConductor is ISwapConductor, IRequestConductor {
             uint256 fee
         );
 
-    /// @notice Timestamp after which an escrow can no longer be repaid and may be reclaimed.
+    /// @notice Timestamp after which an escrow can no longer be repaid and may be resolved.
     /// @param escrowId Escrow id.
     /// @return Deadline timestamp.
     function escrowDeadline(uint256 escrowId) external view returns (uint256);
@@ -182,7 +182,7 @@ interface IDelayedSettlementSwapConductor is ISwapConductor, IRequestConductor {
 
     /// @notice Request to repay legs of escrows in full, reserving each debt from the next epoch.
     /// @dev An account may submit a repay request regardless of whether it has the funds to execute the repayment.
-    /// This may delay reclamation until the beginning of the first epoch after the repayment deadline, and repayment
+    /// This may delay resolution until the beginning of the first epoch after the repayment deadline, and repayment
     /// remains possible until then.
     /// @param escrowIds Escrow id per leg.
     /// @param sides Side to repay per leg (0 or 1); the sender must own each.
@@ -195,10 +195,11 @@ interface IDelayedSettlementSwapConductor is ISwapConductor, IRequestConductor {
     /// @param sides Side to repay per leg (0 or 1).
     function executeRepay(uint256[] calldata escrowIds, uint256[] calldata sides) external;
 
-    /// @notice Unwind escrows whose settlement period ended without full repayment. Effective repay requests are
-    /// executed first when their account can pay; escrows with a repay request not yet effective are skipped.
-    /// @param escrowIds Escrows to reclaim.
-    function reclaim(uint256[] calldata escrowIds) external;
+    /// @notice Resolve escrows whose settlement period has ended. Effective repay requests are executed first when
+    /// their account can pay. An escrow is then released if both legs are repaid, and unwound otherwise. Escrows with
+    /// a repay request not yet effective are skipped.
+    /// @param escrowIds Escrows to resolve.
+    function resolveExpired(uint256[] calldata escrowIds) external;
 
     /// @notice Settle a batch of matched order pairs into escrow for the current epoch, then advance the epoch.
     /// @param epoch Epoch the batch was built for; must equal the Depot's current settlementEpoch.

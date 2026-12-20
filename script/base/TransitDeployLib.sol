@@ -370,7 +370,7 @@ library TransitDeployLib {
         delayedSels[1] = SwapConductor.requestOrderCancellation.selector;
         delayedSels[2] = DelayedSettlementSwapConductor.requestRepay.selector;
         delayedSels[3] = DelayedSettlementSwapConductor.executeRepay.selector;
-        delayedSels[4] = DelayedSettlementSwapConductor.reclaim.selector;
+        delayedSels[4] = DelayedSettlementSwapConductor.resolveExpired.selector;
         targets[3] = TargetSelectors(address(hubDeployment.delayedSettlementSwapConductor), delayedSels);
     }
 
